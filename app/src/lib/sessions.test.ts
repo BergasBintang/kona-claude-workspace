@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { initialState, questionsOf, reducer, type State } from "./sessions.ts";
+import { effortProblem, initialState, questionsOf, reducer, type State } from "./sessions.ts";
 
 const started = (): State => reducer(initialState, { type: "event", sessionId: "s1", record: { type: "kona/started", folder: "D:\\nimbus", roleId: "product", accountId: "main", model: "sonnet", mode: "plan" } });
 // what Claude Code really sent in the test of 2026-11-02: one question with two options, as a permission request of the tool AskUserQuestion
@@ -114,4 +114,11 @@ test("the tools Claude Code started are kept on the session; Kona's board is lef
   assert.deepEqual(s.mcp, [{ name: "shadcn", status: "connected" }, { name: "broken", status: "failed" }]);
   const same = reducer(started(), { type: "event", sessionId: "s1", record: { type: "system", subtype: "init" } }).sessions.s1;
   assert.equal(same.mcp, undefined, "unknown stays unknown");
+});
+
+test("a refused effort is said plainly, and any other error is left alone", () => {
+  const said = effortProblem("Invalid value for --effort: max", "haiku", "max");
+  assert.ok(said.startsWith('Haiku cannot think at the effort "max"') && said.includes("Settings") && said.includes("Invalid value"));
+  assert.equal(effortProblem("Network is down", "haiku", "max"), "Network is down", "an error that does not mention effort is not blamed on it");
+  assert.equal(effortProblem("Invalid value for --effort", "haiku", ""), "Invalid value for --effort", "with no effort set it is not the effort");
 });

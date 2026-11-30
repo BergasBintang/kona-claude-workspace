@@ -40,6 +40,10 @@ pub struct Ticket {
     pub blocked_by: Vec<String>,
     /// the workflow this ticket is a step of, if any
     pub workflow: String,
+    /// the tickets that carry on from this one: the next worker is given this ticket's handoff (decision 111)
+    pub hands_off_to: Vec<String>,
+    /// what the next worker must know: what is finished, what to know before starting, where to look. Written by the worker, before the ticket moves to review
+    pub handoff: String,
 }
 
 #[derive(Deserialize, Default)]
@@ -61,6 +65,8 @@ pub struct NewTicket {
     pub blocked_by: Vec<String>,
     #[serde(default)]
     pub workflow: String,
+    #[serde(default)]
+    pub hands_off_to: Vec<String>,
 }
 
 /// What to change. Every field is optional; only the ones present are touched. `role: ""` clears the role.
@@ -78,6 +84,9 @@ pub struct Patch {
     pub own_copy: Option<String>,
     /// the whole list of tickets this one waits for
     pub blocked_by: Option<Vec<String>>,
+    /// the whole list of tickets that carry on from this one
+    pub hands_off_to: Option<Vec<String>>,
+    pub handoff: Option<String>,
 }
 
 /// Local date and time as `2026-10-27 21:40`, asked of the SQLite already bundled (no time library needed).
@@ -115,12 +124,17 @@ fn render(t: &Ticket) -> String {
     kv("worktree", &t.worktree);
     kv("blocked_by", &t.blocked_by.join(", "));
     kv("workflow", &t.workflow);
+    kv("hands_off_to", &t.hands_off_to.join(", "));
     kv("created", &t.created);
     kv("updated", &t.updated);
     s.push_str("---\n");
     s.push_str(t.description.trim());
     s.push_str("\n\n## Done when\n");
     s.push_str(t.acceptance.trim());
+    if !t.handoff.trim().is_empty() {
+        s.push_str("\n\n## Handoff\n");
+        s.push_str(t.handoff.trim());
+    }
     s.push_str("\n\n## History\n");
     for h in &t.history {
         s.push_str(&format!("- {}\n", one_line(h)));
@@ -150,6 +164,7 @@ fn parse(text: &str) -> Option<Ticket> {
             "worktree" => t.worktree = v,
             "blocked_by" => t.blocked_by = v.split(',').map(|x| x.trim().to_string()).filter(|x| valid_id(x)).collect(),
             "workflow" => t.workflow = v,
+            "hands_off_to" => t.hands_off_to = v.split(',').map(|x| x.trim().to_string()).filter(|x| valid_id(x)).collect(),
             "created" => t.created = v,
             "updated" => t.updated = v,
             _ => {}
@@ -168,10 +183,16 @@ fn parse(text: &str) -> Option<Ticket> {
         Some((a, h)) => (a.to_string(), h.to_string()),
         None => (body.to_string(), String::new()),
     };
-    let (desc, done) = match desc_and_done.split_once("\n## Done when\n") {
+    // the order in the file is description, Done when, Handoff, History: a "## Handoff" line counts only after "## Done when", so a ticket from before handoffs, whose own text happens to hold such a line, is read as it was
+    let (desc, done_and_handoff) = match desc_and_done.split_once("\n## Done when\n") {
         Some((d, a)) => (d.to_string(), a.to_string()),
         None => (desc_and_done, String::new()),
     };
+    let (done, handoff) = match done_and_handoff.split_once("\n## Handoff\n") {
+        Some((a, h)) => (a.to_string(), h.to_string()),
+        None => (done_and_handoff, String::new()),
+    };
+    t.handoff = handoff.trim().to_string();
     t.description = desc.trim().to_string();
     t.acceptance = done.trim().to_string();
     t.history = history.lines().filter_map(|l| l.strip_prefix("- ")).map(str::to_string).collect();
@@ -228,6 +249,9 @@ pub fn create(dir: &Path, n: NewTicket, who: &str) -> Result<Ticket, String> {
     if !COPY_CHOICES.contains(&own_copy.as_str()) {
         return Err("That is not a choice for where the ticket works".into());
     }
+    if !n.hands_off_to.iter().all(|b| valid_id(b)) {
+        return Err("That is not a ticket number".into());
+    }
     if !n.blocked_by.iter().all(|b| valid_id(b)) {
         return Err("That is not a ticket number".into());
     }
@@ -246,7 +270,7 @@ pub fn create(dir: &Path, n: NewTicket, who: &str) -> Result<Ticket, String> {
                 let t = Ticket {
                     id, title, status: status.clone(), role: n.role.filter(|r| !r.is_empty()), raised_by: who.to_string(), sessions: vec![], next: one_line(&n.next),
                     waiting: false, created: at.clone(), updated: at.clone(), description: n.description, acceptance: n.acceptance,
-                    history: vec![format!("{at} raised by {who}")], own_copy: own_copy.clone(), branch: String::new(), worktree: String::new(), blocked_by: n.blocked_by, workflow: n.workflow,
+                    history: vec![format!("{at} raised by {who}")], own_copy: own_copy.clone(), branch: String::new(), worktree: String::new(), blocked_by: n.blocked_by, workflow: n.workflow, hands_off_to: n.hands_off_to, handoff: String::new(),
                 };
                 write(dir, &t)?;
                 return Ok(t);
@@ -297,6 +321,13 @@ pub fn update(dir: &Path, id: &str, p: Patch, who: &str) -> Result<Ticket, Strin
         }
         if b != t.blocked_by { said.push(if b.is_empty() { format!("no longer waits for other tickets, said {who}") } else { format!("now waits for {} by {who}", b.join(", ")) }); t.blocked_by = b; }
     }
+    if let Some(b) = p.hands_off_to {
+        if b.iter().any(|x| !valid_id(x) || x == &t.id) {
+            return Err("A ticket can only hand off to other tickets".into());
+        }
+        if b != t.hands_off_to { said.push(if b.is_empty() { format!("no longer hands off to another ticket, said {who}") } else { format!("now hands off to {} by {who}", b.join(", ")) }); t.hands_off_to = b; }
+    }
+    if let Some(h) = p.handoff { check_text("handoff", &h, 6_000)?; if h.trim() != t.handoff { said.push(format!("handoff written by {who}")); t.handoff = h.trim().to_string(); } }
     if let Some(n) = p.note {
         let n = one_line(&n);
         if !n.is_empty() { check_text("note", &n, 1_000)?; said.push(format!("note from {who}: {n}")); }
@@ -384,8 +415,18 @@ pub fn remove(dir: &Path, id: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The paragraph that tells a session which ticket it works on.
-pub fn prompt_for(t: &Ticket, main_folder: &str) -> String {
+/// The tickets that hand off to this one and have a handoff written: what the person who starts this ticket is given to read first.
+pub fn incoming(dir: &Path, id: &str) -> Vec<Ticket> {
+    list(dir).into_iter().filter(|t| t.hands_off_to.iter().any(|x| x == id) && !t.handoff.trim().is_empty()).collect()
+}
+
+/// A handoff is enough to pass on when it says something: more than a few words (Kona cannot judge it better than that; the owner reads it in Review).
+pub fn handoff_enough(h: &str) -> bool {
+    h.split_whitespace().count() >= 8
+}
+
+/// The paragraph that tells a session which ticket it works on. `before` are the tickets that hand off to it.
+pub fn prompt_for(t: &Ticket, main_folder: &str, before: &[Ticket]) -> String {
     let mut p = format!("You are working on ticket {}: {}.", t.id, t.title);
     if !t.description.trim().is_empty() { p.push_str(&format!(" What it is: {}", one_line(&t.description))); }
     if !t.acceptance.trim().is_empty() { p.push_str(&format!(" It is done when: {}", one_line(&t.acceptance))); }
@@ -394,6 +435,8 @@ pub fn prompt_for(t: &Ticket, main_folder: &str) -> String {
         // the copy holds only what Git tracks, and `.kona` is not tracked, so the owner's mockups are only in the main folder (read only, see `copy_read_rules`)
         p.push_str(&format!(" The mockups are not in your copy. They are in the main project folder, at {}/.kona/mockups/<card>/. You may read them there; do not change them.", slashes(main_folder)));
     }
+    for b in before { p.push_str(&format!(" Handoff from {} ({}), read it before you start: {}", b.id, b.title, one_line(&b.handoff))); }
+    if !t.hands_off_to.is_empty() { p.push_str(&format!(" This ticket hands off to {}. Before you move it to review, write its handoff with update_ticket (handoff): what is finished, what the next person must know before starting, and where to look (files, notes, ticket numbers). Kona does not let it move to review without one.", t.hands_off_to.join(", "))); }
     p.push_str(" You can read and change tickets with the kona-board tools. Keep this ticket's next step up to date with update_ticket. When your part is ready for the owner to look at, move it to review. Never move a ticket to done: only the owner does that.");
     p
 }
@@ -419,10 +462,31 @@ mod tests {
     fn a_session_in_a_ticket_copy_is_told_where_the_mockups_are_and_may_only_read_them() {
         let t = Ticket { id: "T-0001".into(), title: "Sign in".into(), worktree: "x".into(), branch: "feat/T-0001".into(), ..Default::default() };
         assert_eq!(copy_read_rules("D:\\work\\school\\"), ["Read(D:/work/school/.kona/mockups/**)", "Read(D:/work/school/.kona/role-plugins/**)"]);
-        let p = prompt_for(&t, "D:\\work\\school");
+        let p = prompt_for(&t, "D:\\work\\school", &[]);
         assert!(p.contains("D:/work/school/.kona/mockups/<card>/") && p.contains("do not change them"));
         // a session in the main folder has them already and is told nothing about them
         let main = Ticket { worktree: String::new(), ..t };
-        assert!(!prompt_for(&main, "D:\\work\\school").contains("mockups"));
+        assert!(!prompt_for(&main, "D:\\work\\school", &[]).contains("mockups"));
+    }
+
+    #[test]
+    fn a_ticket_written_before_handoffs_is_read_whole_and_kept_when_it_is_saved_again() {
+        let dir = std::env::temp_dir().join(format!("kona-tickets-old-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        // the format of 0.51.0: no hands_off_to line, no Handoff section; its own text even holds a heading called Handoff
+        let old = "---\nid: T-0007\ntitle: Old ticket\nstatus: review\nrole: frontend\nraised_by: the owner\nsessions: \nnext: \nwaiting: false\nown_copy: auto\nbranch: \nworktree: \nblocked_by: T-0003\nworkflow: launch\ncreated: 2026-11-01 10:00\nupdated: 2026-11-02 10:00\n---\nDescribe the page.\n\n## Handoff\nthis is part of the description\n\n## Done when\nIt looks right.\n\n## History\n- 2026-11-01 10:00 raised by the owner\n";
+        fs::write(dir.join("T-0007.md"), old).unwrap();
+        let t = get(&dir, "T-0007").unwrap();
+        assert!(t.hands_off_to.is_empty() && t.handoff.is_empty(), "nothing is invented");
+        assert!(t.description.contains("part of the description") && t.acceptance == "It looks right.", "{} / {}", t.description, t.acceptance);
+        assert_eq!((t.status.as_str(), t.blocked_by.clone(), t.workflow.as_str()), ("review", vec!["T-0003".to_string()], "launch"), "what was there is kept");
+        // saving it again with something new keeps all of it
+        let saved = update(&dir, "T-0007", Patch { handoff: Some("Finished. The page is in index.html. Next read the footer file before you start.".into()), hands_off_to: Some(vec!["T-0008".into()]), ..Default::default() }, "the owner").unwrap();
+        assert_eq!(saved.workflow, "launch");
+        let again = get(&dir, "T-0007").unwrap();
+        assert!(again.description.contains("part of the description") && again.acceptance == "It looks right." && again.handoff.starts_with("Finished.") && again.hands_off_to == vec!["T-0008".to_string()]);
+        assert_eq!(again.history.len(), 3, "the history grew by the two changes");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

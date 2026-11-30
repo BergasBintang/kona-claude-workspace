@@ -1,6 +1,7 @@
 // The demo logins of a Live card, shown next to its program so that nobody is left at a sign-in page without one (decision 94b). They are the made-up accounts of the card's demo data,
 // listed by the card's own setup in `accounts.json` of its data folder: a copy button for each login and password, and one line when the password is the same for all.
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { toastFail } from "../lib/toast";
 import type { DemoAccount } from "../lib/api";
 import { Button } from "./ui";
 import { IconButton } from "./Icon";
@@ -35,7 +36,7 @@ export function LiveAccounts({ accounts, always = false, onClose }: { accounts: 
     </span>
   );
   const sharedLine = open && shared && line(`Password for all: ${shared}`, <Button variant="quiet" small onClick={() => void copy("all", shared)}>{said === "all" ? "Copied" : "Copy"}</Button>, false);
-  const failed = said === "failed" && <span role="alert" className="text-state-left">The clipboard could not be used.</span>;
+  useEffect(() => { if (said === "failed") toastFail("The clipboard could not be used."); }, [said]);
   const rows = accounts.map((a, i) => (
     <li key={`${a.login}-${i}`} className="flex min-w-0 flex-col gap-0.5 border-t border-line-subtle pt-1.5">
       {a.who && <span className="font-bold">{a.who}</span>}
@@ -50,7 +51,6 @@ export function LiveAccounts({ accounts, always = false, onClose }: { accounts: 
       <section aria-label="Demo accounts" className="absolute top-3 right-3 z-20 flex max-h-[72%] w-[min(360px,calc(100%-24px))] min-w-0 flex-col gap-2 overflow-y-auto border border-line-strong bg-surface-1 px-3 py-2 text-[14px] leading-5 shadow-lg">
         {toggle}
         {sharedLine}
-        {failed}
         {open && <ul className="m-0 flex list-none flex-col gap-1.5 p-0">{rows}</ul>}
       </section>
     );
@@ -61,7 +61,6 @@ export function LiveAccounts({ accounts, always = false, onClose }: { accounts: 
         {toggle}
         {!open && <span className="text-text-secondary">Made-up logins of this demo. Open the list to copy one.</span>}
         {sharedLine}
-        {failed}
       </div>
       {open && <ul className="m-0 grid list-none gap-x-4 gap-y-1 p-0" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(340px, 1fr))" }}>{rows}</ul>}
     </section>

@@ -6,12 +6,13 @@ import { deleteNote, noteCheck, saveNote } from "../../lib/api";
 import { linkedWith, noteCheckPrompt, readNoteCheck } from "../../lib/brain/notecheck.ts";
 import type { Brain } from "../../lib/brain/engine.ts";
 import { frontMatter, setFrontLine, type Note } from "../../lib/brain/parse.ts";
-import { Button, Glyph } from "../ui";
+import { Button } from "../ui";
 import { Select } from "../pick";
 import { Confirm } from "../Confirm";
 import { Markdown } from "./Markdown";
 import { FindBar, Gutter, Outline, OutlineRail, useOutlineOpen, useReader } from "./Reader";
 import { localDate } from "../../lib/brain/text.ts";
+import { useErrorToast } from "../../lib/toast";
 
 export const LAYER_WORD: Record<string, string> = { project: "Project", starter: "Starter", memory: "Claude's memory" };
 
@@ -65,6 +66,7 @@ export function NoteView({ projectId, accountId, brain, note, draftTitle, onOpen
   const [name, setName] = useState(fresh ? slug(draftTitle ?? "") : "");
   const [text, setText] = useState(fresh ? `---\ntitle: ${draftTitle ?? ""}\nkind: note\ndate: ${today()}\n---\n# ${draftTitle ?? ""}\n\n` : note!.raw);
   const [error, setError] = useState<string | null>(null);
+  useErrorToast(error);
   const [busy, setBusy] = useState(false);
   const startText = useRef(text);
   const dirty = editing && (text !== startText.current || (fresh && name !== ""));
@@ -165,7 +167,6 @@ export function NoteView({ projectId, accountId, brain, note, draftTitle, onOpen
             <span className="text-[13px] leading-5 font-bold text-text-secondary">The note (markdown). Link to another note with [[its name]].</span>
             <textarea value={text} onChange={(e) => setText(e.target.value)} rows={18} aria-label="The note" spellCheck={false} className="border border-line-strong bg-inset p-3.5 font-mono text-[13px] leading-5 text-text" />
           </label>
-          {error && <div className="flex items-start gap-2.5 text-[13px] leading-5 text-state-left"><Glyph state="left" size={16} /> {error}</div>}
           <div className="flex justify-end gap-3">
             <Button variant="quiet" onClick={() => { if (fresh) onClose(); else { setEditing(false); setText(note!.raw); setError(null); } }}>Cancel</Button>
             <Button onClick={save} disabled={busy || (fresh && !name) || text.trim() === ""}>{busy ? "Saving…" : "Save"}</Button>

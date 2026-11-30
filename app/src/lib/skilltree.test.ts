@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addBranch, branchOf, changeBranch, moveSkill, nameProblem, removeBranch, treeOf, type Branch } from "./skilltree.ts";
+import { homeBranch, addBranch, branchOf, changeBranch, moveSkill, nameProblem, removeBranch, treeOf, type Branch } from "./skilltree.ts";
 
 const b = (name: string, skills: string[] = [], when = ""): Branch => ({ name, when, skills });
 
@@ -35,4 +35,14 @@ test("a branch name must say something, fit, and be its own", () => {
   assert.match(nameProblem(list, 2)!, /name/);
   assert.match(nameProblem(list, 3)!, /40/);
   assert.equal(nameProblem(list, 4), null);
+});
+
+test("a skill goes where Kona's starting tree puts it, in the branch of the same name; otherwise nowhere is chosen", () => {
+  const start = [{ name: "Judging a screen", when: "", skills: ["accessibility-check"] }, { name: "Building", when: "", skills: ["build-a-screen"] }];
+  const mine = [{ name: "building", when: "", skills: [] }, { name: "Judging a screen", when: "", skills: [] }];
+  assert.equal(homeBranch(start, mine, "accessibility-check"), 1, "the branch is found by its name, in the person's own list");
+  assert.equal(homeBranch(start, mine, "build-a-screen"), 0, "capital letters do not matter");
+  assert.equal(homeBranch(start, mine, "bug-report"), null, "the starting tree does not hold it");
+  assert.equal(homeBranch(start, [{ name: "Shaping an idea", when: "", skills: [] }], "accessibility-check"), null, "the person has no such branch");
+  assert.equal(homeBranch(undefined, mine, "accessibility-check"), null);
 });

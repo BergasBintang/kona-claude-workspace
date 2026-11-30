@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { accountStatus, addAccount, removeAccount, renameAccount, signInAccount, type Account, type AccountStatus } from "../lib/api";
 import { Button, Glyph } from "./ui";
 import { Help } from "./Help";
+import { useErrorToast } from "../lib/toast";
 
 function Card({ account, status, onChanged, onRemoved, onRefresh }: {
   account: Account; status: AccountStatus | undefined; onChanged: (a: Account) => void; onRemoved: (id: string) => void; onRefresh: () => void;
@@ -13,6 +14,7 @@ function Card({ account, status, onChanged, onRemoved, onRefresh }: {
   const [signing, setSigning] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  useErrorToast(error);
 
   const signIn = async () => {
     setSigning(true); setError(null);
@@ -54,7 +56,6 @@ function Card({ account, status, onChanged, onRemoved, onRefresh }: {
 
       {account.config_dir && <span className="truncate font-mono text-[12px] leading-5 text-text-tertiary" title={account.config_dir}>{account.config_dir}</span>}
       {signing && <p className="m-0 text-[13px] leading-5 text-text-secondary">A sign-in page opened in your browser. It shows the Claude login your browser is on; to use another, switch there. Finish it, then come back. Kona never sees your password.</p>}
-      {error && <div className="flex items-start gap-2.5 text-[13px] leading-5 text-state-left"><Glyph state="left" size={16} /> {error}</div>}
       <div className="flex items-center justify-between gap-3">
         <span className="text-[13px] leading-5 text-text-tertiary">{confirm ? "Kona forgets this account, and the projects that used it have none. The folder and its login stay on the disk." : ""}</span>
         <Button variant={confirm ? "danger" : "ghost"} small onClick={remove}>{confirm ? "Yes, remove this account" : "Remove account"}</Button>
@@ -75,6 +76,7 @@ export function Accounts({ accounts, onChanged }: { accounts: Account[]; onChang
   const [status, setStatus] = useState<Record<string, AccountStatus>>({});
   const [label, setLabel] = useState("");
   const [error, setError] = useState<string | null>(null);
+  useErrorToast(error);
   const [signingNew, setSigningNew] = useState<string | null>(null); // the name of an account that was just added and is being signed in
 
   const refresh = useCallback(() => {
@@ -110,7 +112,6 @@ export function Accounts({ accounts, onChanged }: { accounts: Account[]; onChang
           <Button onClick={add} disabled={!label.trim() || signingNew !== null}>{signingNew ? "Waiting for the browser…" : "Add and sign in"}</Button>
         </div>
         {signingNew && <p className="m-0 text-[13px] leading-5 text-text-secondary">A sign-in page for {signingNew} opened in your browser. It shows the Claude login your browser is on; to use another, switch there. Finish it, then come back.</p>}
-        {error && <div className="flex items-start gap-2.5 text-[13px] leading-5 text-state-left"><Glyph state="left" size={16} /> {error}</div>}
       </div>
     </section>
   );

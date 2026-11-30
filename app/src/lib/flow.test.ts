@@ -1,0 +1,41 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { finishedChains, flowChains, flowEdges, flowLevels } from "./flow.ts";
+
+const t = (id: string, hands_off_to: string[] = [], blocked_by: string[] = []) => ({ id, hands_off_to, blocked_by });
+
+test("a hand-off and a wait are the same arrow, drawn once, and links to tickets that do not exist are dropped", () => {
+  const edges = flowEdges([t("T-0001", ["T-0002", "T-0099"]), t("T-0002", [], ["T-0001"]), t("T-0003", ["T-0003"])]);
+  assert.deepEqual(edges, [{ from: "T-0001", to: "T-0002" }]);
+});
+
+test("each ticket stands one column after the furthest ticket that hands off to it", () => {
+  const edges = flowEdges([t("T-0001", ["T-0002", "T-0003"]), t("T-0002", ["T-0004"]), t("T-0003", ["T-0004"]), t("T-0004")]);
+  const level = flowLevels(["T-0001", "T-0002", "T-0003", "T-0004"], edges);
+  assert.deepEqual(level, { "T-0001": 0, "T-0002": 1, "T-0003": 1, "T-0004": 2 });
+});
+
+test("two tickets that hand off to each other do not hang the flow", () => {
+  const edges = flowEdges([t("T-0001", ["T-0002"]), t("T-0002", ["T-0001"])]);
+  const level = flowLevels(["T-0001", "T-0002"], edges);
+  assert.ok(Object.keys(level).length === 2 && Object.values(level).every((n) => Number.isFinite(n)));
+});
+
+test("a chain is put away only when every ticket in it is done, and a lone done ticket is a chain of one", () => {
+  const tk = (id: string, status: string, hands: string[] = []) => ({ id, status, hands_off_to: hands, blocked_by: [] as string[] });
+  const all = [tk("T-0001", "done", ["T-0002"]), tk("T-0002", "done", ["T-0003"]), tk("T-0003", "in-progress"), tk("T-0004", "done", ["T-0005"]), tk("T-0005", "done"), tk("T-0006", "done"), tk("T-0007", "ready")];
+  const hide = finishedChains(all, flowEdges(all));
+  assert.deepEqual([...hide].sort(), ["T-0004", "T-0005", "T-0006"], "the chain with a ticket still going stays whole; the finished chain and the lone done ticket go");
+});
+
+test("each chain is its own block: going before finished, older before newer, and the tickets with no arrow are one group at the end", () => {
+  const tk = (id: string, status: string, hands: string[] = []) => ({ id, status, hands_off_to: hands, blocked_by: [] as string[] });
+  const all = [tk("T-0001", "done", ["T-0002"]), tk("T-0002", "done"), tk("T-0003", "ready", ["T-0004"]), tk("T-0004", "ready"), tk("T-0005", "ready"), tk("T-0006", "done"), tk("T-0008", "ready", ["T-0009"]), tk("T-0009", "ready")];
+  const chains = flowChains(all, flowEdges(all));
+  assert.deepEqual(chains.map((c) => c.ids), [["T-0003", "T-0004"], ["T-0008", "T-0009"], ["T-0001", "T-0002"], ["T-0005", "T-0006"]]);
+  assert.deepEqual(chains.map((c) => c.linked), [true, true, true, false]);
+  assert.equal(chains[0].start, "T-0003");
+  const two = flowChains([tk("T-0001", "ready", ["T-0003"]), tk("T-0002", "ready", ["T-0003"]), tk("T-0003", "ready")], flowEdges([tk("T-0001", "ready", ["T-0003"]), tk("T-0002", "ready", ["T-0003"]), tk("T-0003", "ready")]));
+  assert.equal(two.length, 1);
+  assert.equal(two[0].start, "T-0001", "a chain with two first tickets is named by the lowest one");
+});

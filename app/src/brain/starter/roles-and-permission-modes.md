@@ -18,7 +18,7 @@ A permission mode decides what Claude may do without asking:
 Rules say yes, ask or no for specific tools and commands. They are checked in this order: deny first, then ask, then allow. The first match wins, so an allow rule can never undo a deny rule.
 
 ## What a role is in Kona
-A role is a saved setup for a session: a model, a permission mode, a short brief and the local tools it needs. Pick the mode to fit the job:
+A role is a saved setup for a session: a model, how hard it thinks (effort), a permission mode, where it works (its own copy of the repo or the main folder), a short brief and the local tools it needs. They are set for every worker at once in Settings, on the Worker page: a table grouped as in the office, with the tone, job and voice behind Edit. The model is a name (Fable, Sonnet, Opus, Haiku) that means the newest of its kind. Effort is Default (Claude Code's own choice) or Low to Max; more costs more of your plan. Any pairing may be picked. Pick the mode to fit the job:
 - A **strict reviewer** (QA, Security): ask every time, so you see each step.
 - An **auto builder** (Frontend, Backend): edits free, commands asked, inside its own copy of the repo. See [[tickets-and-worktrees]].
 - A **planner** (Product): plan only, so it cannot change files.

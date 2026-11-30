@@ -4,9 +4,10 @@ import { useEffect, useId, useMemo, useState } from "react";
 import { accountStatusCached, addProject, baseName, pickFolder, type Account, type AccountStatus, type AddResult } from "../lib/api";
 import { Select } from "./pick";
 import { triggerBase } from "./pick/parts";
-import { Button, Glyph } from "./ui";
+import { Button } from "./ui";
 import { Help } from "./Help";
 import { KonaMark } from "./KonaMark";
+import { useErrorToast } from "../lib/toast";
 
 export function AddProject({ first, accounts, groups, onDone, onCancel, onOpenAccounts }: { first: boolean; accounts: Account[]; groups: string[]; onDone: (r: AddResult) => void; onCancel: () => void; onOpenAccounts: () => void }) {
   const [folder, setFolder] = useState("");
@@ -22,6 +23,7 @@ export function AddProject({ first, accounts, groups, onDone, onCancel, onOpenAc
   const asking = accounts.some((a) => status[a.id] === undefined);
   useEffect(() => { if (!account && signedIn.length === 1) setAccount(signedIn[0].id); }, [signedIn, account]);
   const [error, setError] = useState<string | null>(null);
+  useErrorToast(error);
   const [busy, setBusy] = useState(false);
 
   const choose = async () => {
@@ -66,7 +68,6 @@ export function AddProject({ first, accounts, groups, onDone, onCancel, onOpenAc
             ? <Select label="Account" value={account} onChange={setAccount} placeholder={asking ? "Checking the accounts…" : "Choose an account"} disabled={asking} options={signedIn.map((a) => ({ value: a.id, label: a.label, hint: status[a.id]?.email ?? undefined }))} />
             : <div className="flex flex-col items-start gap-2"><span className="text-[13px] leading-5 font-bold text-text-secondary">Account</span><span className="text-[14px] leading-5 text-text-secondary">{accounts.length === 0 ? "Kona has no account yet. A project needs one." : "No account is signed in. A project needs one."}</span><Button variant="quiet" small onClick={onOpenAccounts}>{accounts.length === 0 ? "Add an account" : "Sign in to an account"}</Button></div>}
         </div>
-        {error && <div className="flex items-start gap-2.5 text-[13px] leading-5 text-state-left"><Glyph state="left" size={16} /> {error}</div>}
         <div className="flex justify-end gap-3">
           <Button variant="quiet" onClick={onCancel}>Cancel</Button>
           <Button onClick={add} disabled={!folder || !account || busy}>{busy ? "Adding…" : "Add project"}</Button>

@@ -5,7 +5,7 @@ reg('message',function(e){var d=e.data;if(e.source===parent&&d&&d.kona==='theme'
 reg('wheel',function(e){if(!e.ctrlKey)return;e.preventDefault();parent.postMessage({kona:'wheel',dy:e.deltaY,x:e.clientX,y:e.clientY},'*');},{passive:false});
 reg('keydown',function(e){if(e.key==='Escape')parent.postMessage({kona:'escape'},'*');});
 /* Pick mode: the sheet turns it on; clicks and links of the page are paused, the part under the pointer is outlined and named, and a click reports the part (its name, its words, its place in the page and the sizes it has). Pins are drawn here, inside the page, so they follow it when it scrolls. */
-var on=false,hov=null,act=null,pins=[],host=null,shadow=null,hbox=null,abox=null,pinBox=null,cur=null,raf=0,tick=0,lastHov='',lastAct='',style=null,GREEN='#0f766e';
+var on=false,hov=null,act=null,pins=[],host=null,shadow=null,hbox=null,abox=null,pinBox=null,cur=null,raf=0,tick=0,lastHov='',lastAct='',style=null,lift=null,GREEN='#0f766e';
 function say(o){try{parent.postMessage(o,'*');}catch(e){}}
 function ensure(){
   var root=document.documentElement;
@@ -19,12 +19,22 @@ function ensure(){
     hbox.style.cssText=base+'border:2px dashed '+GREEN+';background:rgba(15,118,110,.10);';
     abox.style.cssText=base+'border:2px solid '+GREEN+';background:rgba(15,118,110,.16);';
     shadow.appendChild(hbox);shadow.appendChild(abox);shadow.appendChild(pinBox);
+    host.setAttribute('popover','manual');
     root.appendChild(host);
+    lift=null;
   }
+  raise();
   if(on&&(!style||style.parentNode!==root)){
     style=document.createElement('style');style.textContent='*{cursor:crosshair !important;}';root.appendChild(style);
   }
   return true;
+}
+/* A native dialog (showModal) lives in the browser's top layer, above every z-index, so the outline layer is a manual popover, which lives there too, and is put on top again whenever a different dialog is the newest one */
+function raise(){
+  var d=null;
+  try{d=document.querySelector('dialog:modal');}catch(e){}
+  if(lift===d&&host.matches(':popover-open'))return;
+  try{if(host.matches(':popover-open'))host.hidePopover();host.showPopover();lift=d;}catch(e){}
 }
 function trim(s,n){s=String(s==null?'':s).replace(/\s+/g,' ').trim();return s.length>n?s.slice(0,n):s;}
 function sel(el){

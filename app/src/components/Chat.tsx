@@ -12,6 +12,7 @@ import { roleLabel, type Project, type Role, type RoleKit } from "../lib/api";
 import { dollars, permissionTitle, type Item, type Question, type Queued, type RunState, type Session } from "../lib/sessions";
 import { interruptSession, sendToSession } from "../lib/send";
 import { noPicks, pick, valueOf, write, type Picks } from "../lib/questionpick";
+import { useErrorToast } from "../lib/toast";
 
 const RUN_BADGE: Record<RunState, { state: GlyphState; label: string }> = {
   starting: { state: "idle", label: "Starting" },
@@ -34,8 +35,8 @@ export function PersonHeader({ role, s, onNote, onEnd, onNew, onCompact }: {
   const memory = s && live ? memoryOf(s.context) : null;
   const rested = !!s && !!memory && isRested(s.lastAt, now);
   return (
-    <div className="flex items-center justify-between gap-4 px-8 pt-[18px] pb-[14px]">
-      <div className="flex min-w-0 items-center gap-3.5">
+    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 px-8 pt-[18px] pb-[14px]">
+      <div className="flex min-w-0 max-w-full shrink-0 items-center gap-3.5">
         <RoleMark roleId={role.id} size={40} />
         <div className="flex min-w-0 flex-col gap-1.5">
           <h1 className="m-0 truncate text-[22px] leading-[30px] font-bold">{roleLabel(role)}</h1>
@@ -46,7 +47,7 @@ export function PersonHeader({ role, s, onNote, onEnd, onNew, onCompact }: {
           </div>
         </div>
       </div>
-      <div className="flex shrink-0 items-center gap-3">
+      <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-2">
         {memory && s && (
           <div className="flex flex-col items-end" title={`${kilo(s.context ?? 0)} tokens: what ${role.person || role.name} reads again with every step`}>
             <span className="flex items-center gap-2 text-[13px] leading-5 font-bold text-text"><Glyph state={memory.state} size={14} />Memory: {memory.word}</span>
@@ -357,6 +358,7 @@ export function Composer({ run, who, onSend, busyHint, queue = [], onQueue, onSe
 export function EmptyChat({ role, project, kit, onTools, onFirst, busyHint, error }: {
   role: Role; project: Project; kit?: RoleKit; onTools?: () => void; onFirst: (text: string, images: Attached[]) => void; busyHint?: string | null; error?: string | null;
 }) {
+  useErrorToast(error); // a failure to start is told in the toast at the bottom right
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col">
       <PersonHeader role={role} s={null} />
@@ -367,7 +369,6 @@ export function EmptyChat({ role, project, kit, onTools, onFirst, busyHint, erro
           <p className="m-0 text-[15px] leading-6 text-text-secondary">{role.brief.replace(/^You are working as the .*? role\.\s*/i, "")}</p>
         </div>
         <Needs project={project} role={role} kit={kit} onEdit={onTools} />
-        {error && <p role="alert" className="m-0 max-w-[620px] text-[14px] leading-5 font-bold text-state-left">{error}</p>}
       </div>
       <Composer run={null} who={role.person || role.name} onSend={onFirst} busyHint={busyHint} />
     </div>

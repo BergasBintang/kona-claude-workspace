@@ -6,12 +6,14 @@ import { useEffect, useMemo, useState } from "react";
 import { checkTools, listTools, projectHints, roleLabel, saveRoleKit, type Hint, type Project, type Role, type RoleKit, type ToolInfo, type ToolStatus } from "../lib/api";
 import { Button, Glyph } from "./ui";
 import { SmartSearch } from "./pick";
+import { useErrorToast } from "../lib/toast";
 
 /** `editable`: the Tools tab, where a tool can be hidden or added. Otherwise a plain check (the empty chat), with `onEdit` as a way to the Tools tab. `refresh` changes when the list of tools Kona knows has changed. */
 export function Needs({ project, role, kit, onKit, editable = false, refresh = 0, onEdit, help }: { project: Project; role: Role | null; kit?: RoleKit; onKit?: (kit: RoleKit) => void; editable?: boolean; refresh?: number; onEdit?: () => void; /** the "?" beside the heading */ help?: React.ReactNode }) {
   const [hints, setHints] = useState<Hint[]>([]);
   const [catalog, setCatalog] = useState<ToolInfo[]>([]);
   const [error, setError] = useState<string | null>(null);
+  useErrorToast(error);
   const [addKey, setAddKey] = useState(0); // a new search box after each pick, so it starts empty again
   useEffect(() => { listTools().then(setCatalog).catch(() => setCatalog([])); }, [refresh]);
   const [status, setStatus] = useState<ToolStatus[] | null>(null);
@@ -100,7 +102,6 @@ export function Needs({ project, role, kit, onKit, editable = false, refresh = 0
             </div>
           )}
           {hidden.length > 0 && <span className="flex flex-wrap items-center gap-2">Hidden for this project: {hidden.map((id) => <Button key={id} variant="quiet" tiny onClick={() => void unhide(id)} title="Show it again">Show {catalog.find((c) => c.id === id)?.name}</Button>)}</span>}
-          {error && <span role="alert" className="font-bold text-state-left">{error}</span>}
         </div>
       )}
     </section>

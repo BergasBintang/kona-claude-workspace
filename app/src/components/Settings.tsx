@@ -13,6 +13,7 @@ import { Select } from "./pick";
 import { DEFAULT_ZOOM, getZoom, onZoom, setZoom, ZOOMS, type Zoom } from "../lib/zoom";
 import { checkForUpdate, installUpdate, useUpdate } from "../lib/update";
 import { KonaMark } from "./KonaMark";
+import { useErrorToast } from "../lib/toast";
 
 const size = (b: number) => (b < 1024 * 1024 ? `${Math.max(1, Math.round(b / 1024))} KB` : `${(b / 1024 / 1024).toFixed(1)} MB`);
 const when = (name: string) => name.replace(/^(\d{4}-\d{2}-\d{2})-(\d{2})-(\d{2})$/, "$1 $2:$3");
@@ -22,6 +23,7 @@ export function GeneralSettings({ accounts, onAccounts, version }: { accounts: A
   const [backups, setBackups] = useState<BackupInfo[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  useErrorToast(error);
   const [busy, setBusy] = useState(false);
   const [dropBackup, setDropBackup] = useState<BackupInfo | null>(null);
   const [zoom, setZoomState] = useState<Zoom>(getZoom());
@@ -42,7 +44,6 @@ export function GeneralSettings({ accounts, onAccounts, version }: { accounts: A
       <div className="flex w-full flex-col gap-8 px-8 pt-8 pb-10">
         <h1 className="m-0 text-[30px] leading-[38px] font-bold">Settings</h1>
         {notice && <div role="status" className="flex items-start gap-2.5 border border-line-subtle bg-surface-2 px-4 py-3 text-[14px] leading-5"><Glyph state="done" size={16} /> <span className="break-all">{notice}</span></div>}
-        {error && <div className="flex items-start gap-2.5 text-[14px] leading-5 text-state-left"><Glyph state="left" size={16} /> {error}</div>}
 
         <Accounts accounts={accounts} onChanged={onAccounts} />
 

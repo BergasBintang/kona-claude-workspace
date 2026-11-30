@@ -8,6 +8,7 @@ import { mcpLines, type McpLine, type McpSession } from "../lib/mcpstatus";
 import { Button, Glyph, RoleMark, type GlyphState } from "./ui";
 import { Confirm } from "./Confirm";
 import { Help } from "./Help";
+import { useErrorToast } from "../lib/toast";
 
 const LINE: Record<McpLine["state"], { glyph: GlyphState; text: (who: string) => string; bad?: boolean }> = {
   connected: { glyph: "done", text: (w) => `${w}: connected` },
@@ -23,6 +24,7 @@ const label = "text-[13px] leading-5 font-bold text-text-secondary";
 export function Mcp({ project, roles, accountId, sessions, onKits }: { project: Project; roles: Role[]; accountId: string | null; sessions: McpSession[]; onKits: (kits: Record<string, RoleKit>) => void }) {
   const [rows, setRows] = useState<McpRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  useErrorToast(error);
   const [busy, setBusy] = useState<string | null>(null); // the tool being changed
   const [drop, setDrop] = useState<McpRow | null>(null);
   const [ask, setAsk] = useState<McpRow | null>(null); // a tool this project does not have itself, about to be switched on: the owner confirms it is on purpose
@@ -101,7 +103,6 @@ export function Mcp({ project, roles, accountId, sessions, onKits }: { project: 
       </div>
       {rows === null && <p className="m-0 text-[14px] leading-5 text-text-tertiary">Looking…</p>}
       {rows?.length === 0 && !error && <p className="m-0 text-[14px] leading-5 text-text-secondary">None found yet.</p>}
-      {error && <p role="alert" className="m-0 text-[14px] leading-5 font-bold text-state-left">{error}</p>}
       {rows?.map(card)}
       {ask && (
         <Confirm title={`Use ${ask.name} in ${project.name}?`} confirmLabel="Use it here" onConfirm={() => { const r = ask; setAsk(null); void setOn(r, true); }} onCancel={() => setAsk(null)}>

@@ -47,7 +47,7 @@ for (const page of pages) {
 // a person: the sheet opens on Chat, and each tab draws
 ok('a person opens in the sheet', await open('Kiki, Product'));
 await c.sleep(800);
-for (const tab of ['History', 'Skills', 'Tools', 'Set up', 'Chat']) {
+for (const tab of ['History', 'Skills', 'Tools', 'Chat']) {
   const on = await click(tab);
   await c.sleep(500);
   ok(`the tab ${tab} draws`, on && await c.ev(`document.querySelector('section[data-sheet]').innerText.length > 60`));

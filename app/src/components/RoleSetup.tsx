@@ -1,13 +1,11 @@
-// The Set up tab of a person's sheet (decisions 50, 51 and 63): the person themselves, the same in every project: how they sound, the job, their voice, the model and the permissions.
-// What a person may use IN A PROJECT (skills, connectors, tools) has tabs of its own: Skills and Tools. A change here is kept with Save and used by the next conversation.
+// The tone, the job and the voice of a person (decisions 50, 51 and 63), the same in every project. It opens from the Worker page of Settings (decision 110), where the model, the permissions and
+// where they work are chosen in the table. What a person may use IN A PROJECT (skills, connectors, tools) has tabs of its own: Skills and Tools. A change here is kept with Save and used by the next conversation.
 import { useState } from "react";
 import { type VoiceSettings, resetRole, roleLabel, saveRole, type Role } from "../lib/api";
-import { modeWord } from "../lib/sessions";
 import { Button } from "./ui";
 import { Help } from "./Help";
+import { useErrorToast } from "../lib/toast";
 
-const MODELS = [{ value: "sonnet", label: "Sonnet", hint: "Usual choice" }, { value: "opus", label: "Opus", hint: "Hard problems" }, { value: "haiku", label: "Haiku", hint: "Fast, cheap" }];
-const MODES = [{ value: "plan", hint: "Reads only" }, { value: "default", hint: "Asks first" }, { value: "acceptEdits", hint: "Edits free" }, { value: "auto", hint: "A checker decides" }];
 const STARTERS = ["Careful and blunt: says what is wrong first.", "Warm and patient: explains as if to a friend.", "Short and dry: facts only, no filler.", "Curious: asks one question before starting."];
 
 const area = "border border-line-strong bg-inset px-3.5 py-3 text-[15px] leading-6 text-text placeholder:text-text-tertiary";
@@ -30,9 +28,8 @@ export function RoleSetup({ role, onSaved }: { role: Role; onSaved: (r: Role) =>
   const [persona, setPersona] = useState(role.persona ?? "");
   const [voice, setVoice] = useState<VoiceSettings>(role.voice);
   const [brief, setBrief] = useState(role.brief);
-  const [model, setModel] = useState(role.model);
-  const [mode, setMode] = useState(role.mode);
   const [error, setError] = useState<string | null>(null);
+  useErrorToast(error);
   const [busy, setBusy] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -43,11 +40,11 @@ export function RoleSetup({ role, onSaved }: { role: Role; onSaved: (r: Role) =>
     setBusy(true); setError(null); setSaved(false);
     try {
       const out = await work(); onSaved(out);
-      setSaved(true); setConfirmReset(false); setPersona(out.persona ?? ""); setVoice(out.voice); setBrief(out.brief); setModel(out.model); setMode(out.mode);
+      setSaved(true); setConfirmReset(false); setPersona(out.persona ?? ""); setVoice(out.voice); setBrief(out.brief);
     } catch (e) { setError(String(e)); }
     setBusy(false);
   };
-  const save = () => finish(() => saveRole(role.id, { persona, brief, model, mode, voice }));
+  const save = () => finish(() => saveRole(role.id, { persona, brief, model: role.model, mode: role.mode, voice, own_copy: !!role.own_copy }));
   const reset = () => {
     if (!confirmReset) { setConfirmReset(true); return; }
     void finish(() => resetRole(role.id));
@@ -58,7 +55,7 @@ export function RoleSetup({ role, onSaved }: { role: Role; onSaved: (r: Role) =>
       <section className="flex flex-col gap-4" aria-label="The role">
         <div className="flex items-center gap-2">
           <h2 className="m-0 text-[18px] leading-6 font-bold">{role.person || role.name} in every project</h2>
-          <Help title="Set up"><p className="m-0">This is the same in every project. Every conversation with {role.person || role.name} begins with exactly this. What {who} may use in a project is on the Skills and Tools tabs.</p></Help>
+          <Help title="Tone, job and voice"><p className="m-0">This is the same in every project. Every conversation with {role.person || role.name} begins with exactly this. What {who} may use in a project is on the Skills and Tools tabs.</p></Help>
         </div>
         <div className="grid grid-cols-1 items-start gap-x-10 gap-y-5 @3xl:grid-cols-2">
           <div className="flex flex-col gap-4">
@@ -93,20 +90,15 @@ export function RoleSetup({ role, onSaved }: { role: Role; onSaved: (r: Role) =>
                 <label className="flex items-center gap-2 text-[14px]"><input type="checkbox" checked={voice.emoji} onChange={(e) => setVoice({ ...voice, emoji: e.target.checked })} className="h-4 w-4 accent-[var(--color-accent)]" />Emoji allowed</label>
               </div>
             </div>
-            <div className="@container"><div className="grid grid-cols-1 gap-5 @md:grid-cols-2">
-              <Choice label="Model" value={model} options={MODELS} onChange={setModel} help={<p className="m-0">Sonnet is the usual choice. Opus is slower and costs more of your plan, and is for hard problems. Haiku is fast and cheap, for simple jobs.</p>} />
-              <Choice label="Permissions" value={mode} options={MODES.map((m) => ({ ...m, label: modeWord(m.value), hint: "" }))} onChange={setMode} help={<><p className="m-0">Plan only: the role reads and plans and changes nothing.</p><p className="m-0">Ask every time: it asks before every change.</p><p className="m-0">Edits free, commands asked: it edits files freely and asks before running commands.</p><p className="m-0">Auto: a safety checker built into Claude Code decides, so you are asked only when it holds something back. Commands to a server still ask. It needs an account and a model that Claude Code allows it for.</p></>} />
-            </div></div>
           </div>
         </div>
       </section>
 
-      {error && <p role="alert" className="m-0 text-[14px] leading-5 font-bold text-state-left">{error}</p>}
       <div className="flex flex-wrap items-center gap-3">
         <Button onClick={() => void save()} disabled={busy}>Save</Button>
         {saved && <span role="status" className="text-[14px] leading-5 text-text-secondary">Saved. It is used by the next conversation.</span>}
         <span className="flex-1" />
-        <Button variant={confirmReset ? "danger" : "ghost"} small onClick={reset} disabled={busy}>{confirmReset ? "Yes, reset" : "Reset role"}</Button><Help title="Reset role"><p className="m-0">Puts the personality, the job, the voice, the model and the permissions back to the starting setup. The skills, connectors and tools of {who} in each project are not touched.</p></Help>
+        <Button variant={confirmReset ? "danger" : "ghost"} small onClick={reset} disabled={busy}>{confirmReset ? "Yes, reset" : "Reset role"}</Button><Help title="Reset role"><p className="m-0">Puts the personality, the job, the voice, the model, the permissions and where they work back to the starting setup. The skills, connectors and tools of {who} in each project are not touched.</p></Help>
       </div>
     </div>
   );

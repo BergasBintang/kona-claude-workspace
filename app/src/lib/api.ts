@@ -5,12 +5,12 @@ import type { Branch } from "./skilltree.ts";
 
 export type Project = { id: string; name: string; folder: string; account?: string | null; group?: string | null; max_sessions?: number | null };
 export type AddResult = { project: Project; hidden_folder: boolean; git_ignored: boolean };
-export type Role = { id: string; /** the person's own name: Kiki */ person: string; /** the job: Product */ name: string; group: string; model: string; mode: string; brief: string; persona?: string; voice: VoiceSettings; needs: string[]; own_copy?: boolean };
+export type Role = { id: string; /** the person's own name: Kiki */ person: string; /** the job: Product */ name: string; group: string; model: string; mode: string; brief: string; persona?: string; voice: VoiceSettings; needs: string[]; own_copy?: boolean; /** how hard it thinks: low, medium, high, xhigh, max; empty is Claude Code's own choice */ effort?: string };
 /** "Kiki, Product": the person and the job (decision 62). */
 export const roleLabel = (r: { person?: string; name: string }) => (r.person ? `${r.person}, ${r.name}` : r.name);
 /** How a person talks to the owner in chat (decision 63). The tone, in the owner's words, is the role's `persona`. */
 export type VoiceSettings = { language: string; verbosity: string; humor: string; emoji: boolean; address: string; plain: boolean };
-export type RoleProfile = { persona: string; brief: string; model: string; mode: string; voice: VoiceSettings };
+export type RoleProfile = { persona: string; brief: string; model: string; mode: string; voice: VoiceSettings; /** where its tickets work: its own copy of the repo (true) or the main folder (false); left out keeps what it has */ own_copy?: boolean; /** left out keeps what it has; empty means Claude Code's own choice */ effort?: string };
 /** What one person may use in one project: their skills, their connectors, and for each skill a note on when to use it. */
 export type RoleKit = { skills: string[]; mcp: string[]; notes: Record<string, string>; /** tools (ids of the fixed list) this project asks of this person, and tools hidden for this project */ tools_add?: string[]; tools_skip?: string[]; /** the tree the person chooses by: the job, then a branch for each kind of work, then skills */ branches?: Branch[] };
 export type SkillInfo = { name: string; description: string; source: "project" | "computer" | "builtin"; tokens: number; /** the people (role ids) a built-in skill is written for */ roles?: string[]; /** how many files its folder holds: SKILL.md and what comes with it */ files?: number };
@@ -33,10 +33,11 @@ export type Ticket = {
   created: string; updated: string; description: string; acceptance: string; history: string[];
   own_copy: string; branch: string; worktree: string; // where its sessions work: auto, yes (own copy of the repo) or no (main folder)
   blocked_by: string[]; workflow: string; // the tickets this one waits for, and the workflow it is a step of
+  hands_off_to: string[]; handoff: string; // the tickets that carry on from this one, and what the next person must know (decision 111)
 };
 export type WorktreeStatus = { exists: boolean; branch: string; ahead: number; behind: number; changed: number; base: string };
 export type TicketView = Ticket & { cost: number };
-export type TicketPatch = Partial<{ title: string; description: string; acceptance: string; status: string; role: string; next: string; waiting: boolean; note: string; own_copy: string }>;
+export type TicketPatch = Partial<{ title: string; description: string; acceptance: string; status: string; role: string; next: string; waiting: boolean; note: string; own_copy: string; hands_off_to: string[]; handoff: string }>;
 export type WorktreeInfo = {
   path: string; branch: string; head: string; is_main: boolean; missing: boolean; ahead: number; behind: number; changed: number;
   conflicts: string[]; last_subject: string; last_when: string; ticket_id?: string | null; ticket_title?: string | null; running: number;
@@ -80,8 +81,9 @@ export const checkTools = (ids: string[]) => invoke<ToolStatus[]>("check_tools",
 export const projectHints = (folder: string) => invoke<Hint[]>("project_hints", { folder });
 export const listTickets = (projectId: string) => invoke<TicketView[]>("list_tickets", { projectId });
 /** Whether a note disagrees with the notes it links to: one cheap Haiku call on request (the prompt is built and cleaned in lib/brain/notecheck.ts). */
+export const linkSuggest = (projectId: string, accountId: string | null, prompt: string) => invoke<string>("link_suggest", { projectId, accountId, prompt });
 export const noteCheck = (projectId: string, accountId: string | null, prompt: string) => invoke<string>("note_check", { projectId, accountId, prompt });
-export const createTicket = (projectId: string, n: { title: string; description?: string; acceptance?: string; role?: string | null; status?: string; next?: string; own_copy?: string }) => invoke<Ticket>("create_ticket", { projectId, new: n });
+export const createTicket = (projectId: string, n: { title: string; description?: string; acceptance?: string; role?: string | null; status?: string; next?: string; own_copy?: string; hands_off_to?: string[] }) => invoke<Ticket>("create_ticket", { projectId, new: n });
 export const updateTicket = (projectId: string, id: string, patch: TicketPatch) => invoke<Ticket>("update_ticket", { projectId, id, patch });
 export const removeTicket = (projectId: string, id: string) => invoke<void>("remove_ticket", { projectId, id });
 export const getPersona = () => invoke<Persona>("get_persona");

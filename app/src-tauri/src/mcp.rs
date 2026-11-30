@@ -118,6 +118,26 @@ fn save_note(ctx: &Ctx, a: &Value) -> Result<String, String> {
         }
         if let Some(d) = meta.get("date") { date = d.clone(); }
     }
+    // A new note (not an update) is held to two rules that a prompt alone did not keep (decision 111): look for a note to update first, and never leave the new one unlinked.
+    let mut linked_from: Vec<String> = Vec::new();
+    if old.is_none() && section.is_none() {
+        let notes: Vec<brain_search::Note> = brain_search::load_notes(&ctx.project).into_iter().filter(|n| n.layer == "project" && !n.generated).collect();
+        if !notes.is_empty() {
+            let mut to_ids: Vec<String> = Vec::new();
+            for name in brain_search::link_names(&body) {
+                let want = brain_search::norm_link(&name);
+                if let Some(n) = notes.iter().find(|n| n.id == want || brain_search::norm_link(&n.title) == want) { if !to_ids.contains(&n.id) { to_ids.push(n.id.clone()); } }
+            }
+            if to_ids.is_empty() {
+                return Err(format!("A new note must link to at least one note that already exists, with [[its-id]] in its text, so it is never left alone in the brain. Look with list_notes or search_brain, then save again. A few of the notes: {}.", notes.iter().take(8).map(|n| n.id.as_str()).collect::<Vec<_>>().join(", ")));
+            }
+            let same = same_topic_notes(&notes, &title, &id);
+            if !same.is_empty() && !a.get("new_topic").and_then(Value::as_bool).unwrap_or(false) {
+                return Err(format!("Update before you write a new note. These notes are about the same thing: {}. If what you have to say fits one of them, save it under that id (send only the part that changes with section, and append to add to the end of it; a note a session saved is yours to update, whoever saved it). Only if it is truly another topic, save again with new_topic set to true.", same.join(", ")));
+            }
+            linked_from = to_ids;
+        }
+    }
     let (old_meta, old_body) = old.as_deref().map(split_note).unwrap_or_default();
     let old_get = |k: &str| old_meta.iter().find(|(a, _)| a == k).map(|(_, v)| v.clone());
     if title.is_empty() { title = old_get("title").unwrap_or_else(|| id.clone()); }
@@ -154,6 +174,7 @@ fn save_note(ctx: &Ctx, a: &Value) -> Result<String, String> {
     }
     text.push('\n');
     let n = brain::save(&ctx.project, &id, &text)?;
+    for from in &linked_from { link_back(&ctx.project, from, &id); }
     brain::regenerate_indexes(&ctx.project); // the list of every note by topic, when the project has one
     let mut said = format!("{} note {id} in the project's brain ({}). The owner sees it in the Brain place, and any session finds it with search_brain.", if old.is_some() { "Updated" } else { "Saved" }, n.path);
     if topic.is_empty() {
@@ -165,25 +186,59 @@ fn save_note(ctx: &Ctx, a: &Value) -> Result<String, String> {
     Ok(said)
 }
 
+/// The words of a title that say what a note is about (no short words)
+fn title_words(t: &str) -> Vec<String> {
+    let mut w: Vec<String> = t.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|x| x.chars().count() > 2).map(|x| x.to_string()).collect();
+    w.sort(); w.dedup(); w
+}
+
+/// The notes that a session saved (so it may update them) whose title says nearly the same as the new one: at least two words in common and half of the shorter title.
+fn same_topic_notes(notes: &[brain_search::Note], title: &str, id: &str) -> Vec<String> {
+    let mine = title_words(if title.is_empty() { id } else { title });
+    if mine.len() < 2 { return vec![]; }
+    notes.iter().filter(|n| brain_search::front_matter(&n.raw).0.get("source").map(String::as_str) == Some("agent")).filter(|n| {
+        let theirs = title_words(&n.title);
+        let shared = mine.iter().filter(|w| theirs.contains(w)).count();
+        shared >= 2 && shared * 2 >= mine.len().min(theirs.len())
+    }).map(|n| n.id.clone()).take(4).collect()
+}
+
+/// Put `- [[new]]` under Related in a note a session saved, so the link goes both ways. A note of the owner's is never touched.
+fn link_back(project: &Path, from: &str, new: &str) {
+    let path = brain::dir(project).join(format!("{from}.md"));
+    let Ok(text) = std::fs::read_to_string(&path) else { return };
+    let (meta, _) = brain_search::front_matter(&text);
+    if meta.get("source").map(String::as_str) != Some("agent") || meta.contains_key("edited_by") { return; }
+    if brain_search::link_names(&text).iter().any(|n| brain_search::norm_link(n) == new) { return; }
+    let t = text.replace('\r', "");
+    let mut lines: Vec<String> = t.trim_end().split('\n').map(|l| l.to_string()).collect();
+    match lines.iter().position(|l| l.trim().eq_ignore_ascii_case("## related")) {
+        Some(i) => lines.insert(i + 1, format!("- [[{new}]]")),
+        None => { lines.push(String::new()); lines.push("## Related".into()); lines.push(format!("- [[{new}]]")); }
+    }
+    let _ = brain::save(project, from, &(lines.join("\n") + "\n"));
+}
+
 /// One line for each of the project's own notes, newest first, so a session can see what is already there.
 fn list_notes(ctx: &Ctx, a: &Value) -> String {
     let only = text_of(a, "kind");
     let want_topic = text_of(a, "topic").map(|t| brain::clean_topic(&t).to_lowercase()).filter(|t| !t.is_empty());
     let known = topic_counts(&ctx.project);
-    let mut rows: Vec<(String, String, String, String, String)> = brain_search::load_notes(&ctx.project).into_iter().filter(|n| n.layer == "project" && !n.generated).filter_map(|n| {
+    let mut rows: Vec<(String, String, String, String, String, &str)> = brain_search::load_notes(&ctx.project).into_iter().filter(|n| n.layer == "project" && !n.generated).filter_map(|n| {
         let (meta, _) = brain_search::front_matter(&n.raw);
         let kind = meta.get("kind").cloned().unwrap_or_else(|| "note".into());
         if only.as_ref().is_some_and(|k| *k != kind) { return None; }
         if want_topic.as_ref().is_some_and(|t| *t != n.topic.to_lowercase()) { return None; }
-        Some((meta.get("date").cloned().unwrap_or_default(), n.id, kind, n.title, n.topic))
+        let by = if brain_search::who(&n).starts_with("saved") { "session" } else { "owner's" };
+        Some((meta.get("date").cloned().unwrap_or_default(), n.id, kind, n.title, n.topic, by))
     }).collect();
     rows.sort_by(|x, y| y.0.cmp(&x.0).then(x.1.cmp(&y.1)));
     if rows.is_empty() { return if want_topic.is_some() { "No note of the project has that topic. The topics are on the first line of list_notes.".into() } else { "The project's brain has no notes of its own yet.".into() }; }
     let total = rows.len();
     let mut out: Vec<String> = vec![];
     // the map of the brain: the topics and how many notes each has, so a session picks a topic first instead of reading eighty lines (decision 104)
-    if !known.is_empty() && want_topic.is_none() { out.push(format!("Topics: {}. Ask for one with list_notes topic=\"...\".", known.iter().map(|(t, c)| format!("{t} ({c})")).collect::<Vec<_>>().join(", "))); }
-    out.extend(rows.into_iter().take(80).map(|(d, id, k, t, topic)| if topic.is_empty() { format!("{id} [{k}] {d} {t}") } else { format!("{id} [{k}] {d} {t} ({topic})") }));
+    if !known.is_empty() && want_topic.is_none() { out.push(format!("Topics: {}. Each note says <session> (a session saved it: any session may update it with save_note) or <owner's> (never changed: link to it). Ask for one with list_notes topic=\"...\".", known.iter().map(|(t, c)| format!("{t} ({c})")).collect::<Vec<_>>().join(", "))); }
+    out.extend(rows.into_iter().take(80).map(|(d, id, k, t, topic, by)| if topic.is_empty() { format!("{id} [{k}] {d} {t} <{by}>") } else { format!("{id} [{k}] {d} {t} ({topic}) <{by}>") }));
     if total > 80 { out.push(format!("... and {} older notes. Ask for one topic with list_notes topic=\"...\", or use search_brain to look for one.", total - 80)); }
     out.join("\n")
 }
@@ -279,12 +334,15 @@ fn tools() -> Value {
             "title": {"type": "string"}, "description": {"type": "string", "description": "What needs doing and why."},
             "done_when": {"type": "string", "description": "How the owner can tell it is finished."},
             "role": {"type": "string", "description": "Which person should do it, by name or job (for example Jiro, or Frontend). Optional."},
-            "status": {"type": "string", "enum": ["backlog", "ready"]}}, "required": ["title"]}},
-        {"name": "update_ticket", "description": "Change a ticket: its column (not done), its next step, a note for the history, or whether it waits on the owner. Only the fields you give are changed.",
+            "status": {"type": "string", "enum": ["backlog", "ready"]},
+            "hands_off_to": {"type": "array", "items": {"type": "string"}, "description": "Ticket numbers (T-0012) of the tickets that carry on from this one. Optional."}}, "required": ["title"]}},
+        {"name": "update_ticket", "description": "Change a ticket: its column (not done), its next step, a note for the history, or whether it waits on the owner. Only the fields you give are changed. A ticket that hands off to another one (hands_off_to) cannot move to review until its handoff is written (handoff): a few sentences for the next person, saying what is finished, what they must know before starting, and where to look. The next person is given it when they start.",
          "inputSchema": {"type": "object", "properties": {
             "id": {"type": "string"}, "status": status_any, "next": {"type": "string", "description": "One line: what should happen next."},
             "note": {"type": "string", "description": "A short note added to the history."},
             "waiting": {"type": "boolean", "description": "true when you need the owner's answer or decision before going on."},
+            "handoff": {"type": "string", "description": "What the next person needs: what is finished, what to know before starting, where to look. Needed before a ticket that hands off to another goes to review."},
+            "hands_off_to": {"type": "array", "items": {"type": "string"}, "description": "The whole list of ticket numbers that carry on from this one."},
             "title": {"type": "string"}, "description": {"type": "string"}, "done_when": {"type": "string"}, "role": {"type": "string"}}, "required": ["id"]}},
         {"name": "search_brain", "description": "Look something up in this project's brain: the owner's notes about earlier sessions and decisions, Claude's memory for the project and Kona's starter notes. The answer says plainly whether it is Found, Partly in the brain or Not in the brain, and names the note and the lines. Use it before assuming how this project was done.",
          "inputSchema": {"type": "object", "properties": {"query": {"type": "string", "description": "The question or the words to look for."}}, "required": ["query"]}},
@@ -294,13 +352,14 @@ fn tools() -> Value {
          "inputSchema": {"type": "object", "properties": {
             "kind": {"type": "string", "enum": ["decision", "topic", "open", "note", "journey", "session"], "description": "Only notes of this kind. Optional."},
             "topic": {"type": "string", "description": "Only the notes of this topic, spelled as the first line of the list gives it. Optional."}}}},
-        {"name": "save_note", "description": "Save something worth keeping into this project's brain, so the owner and every later session can find it with search_brain. Use it for decisions with their reason, facts about the project that the code does not show (how it is deployed, what a name means, a limit, a rule of the owner's), the result of a piece of research, and work still open. Do not save secrets, passwords or keys, what the code or git history already shows, or the chat itself. Search first: if a note on the topic exists, write a new note that links to it with [[its-id]] rather than a copy. Write the body in markdown: a one or two sentence summary first, then short sections. Documents (reports, plans, designs) are notes too: write them here, never as files in docs/. A note you saved before can be updated under the same id: send the whole text again, or only the part that changes with `section` (and `append` to add to the end of that part). The owner's notes are never changed. If you are working on a ticket, Kona adds that ticket to the note itself: do not write it into the title or the front matter.",
+        {"name": "save_note", "description": "Save something worth keeping into this project's brain, so the owner and every later session can find it with search_brain. Use it for decisions with their reason, facts about the project that the code does not show (how it is deployed, what a name means, a limit, a rule of the owner's), the result of a piece of research, and work still open. Do not save secrets, passwords or keys, what the code or git history already shows, or the chat itself. Search first, and update before you write: if a note on the topic exists that a session saved, save under its id instead of writing a copy; a new note is refused when a note about the same thing exists (new_topic: true says it is really another topic) and when it links to no existing note ([[its-id]] in the text). Write the body in markdown: a one or two sentence summary first, then short sections. Documents (reports, plans, designs) are notes too: write them here, never as files in docs/. A note any session saved (not the owner's) can be updated under the same id, whoever saved it: send the whole text again, or only the part that changes with `section` (and `append` to add to the end of that part). The owner's notes are never changed. If you are working on a ticket, Kona adds that ticket to the note itself: do not write it into the title or the front matter.",
          "inputSchema": {"type": "object", "properties": {
             "title": {"type": "string", "description": "What the note is about, in 3 to 10 words."},
             "body": {"type": "string", "description": "The text of the note in markdown, without front matter."},
             "kind": {"type": "string", "enum": ["decision", "topic", "open", "note", "journey"], "description": "decision: something decided, with the reason. topic: how something works or what was found. open: work still to do. journey: the map of what a person does in the product, in the format of the starter note kona-journey (the project has one at most). note: anything else. Default note."},
             "id": {"type": "string", "description": "Lower-case letters, digits and dashes. Optional: made from the title when left out."},
             "topic": {"type": "string", "description": "What the note is about, in one to four words. Use one of the topics list_notes shows on its first line when one fits, so the note lands with the others of its topic; a new topic only when none fits. Optional: a note saved again keeps its topic."},
+            "new_topic": {"type": "boolean", "description": "Only for a new note that Kona held back as the same topic as an existing note: true says it is really another topic."},
             "section": {"type": "string", "description": "To change one part of a note you saved before: its id in id and the heading of that part here (without the #). body then replaces that section only; the rest of the note stays as it is."},
             "append": {"type": "boolean", "description": "With section: add body at the end of that section instead of replacing it."}}, "required": ["body"]}}
     ])
@@ -326,6 +385,8 @@ fn line(ctx: &Ctx, t: &Ticket) -> String {
 fn full(ctx: &Ctx, t: &Ticket) -> String {
     let mut s = format!("{}\nStatus: {}\nRole: {}\nRaised by: {}\nNext: {}\nWaiting on the owner: {}\n", line(ctx, t), t.status,
         t.role.as_ref().and_then(|r| ctx.roles.iter().find(|x| &x.0 == r)).map(the).unwrap_or_else(|| "none".to_string()), t.raised_by, if t.next.is_empty() { "-" } else { &t.next }, if t.waiting { "yes" } else { "no" });
+    if !t.hands_off_to.is_empty() { s.push_str(&format!("Hands off to: {}\n", t.hands_off_to.join(", "))); }
+    if !t.handoff.trim().is_empty() { s.push_str(&format!("Handoff:\n{}\n", t.handoff)); }
     s.push_str(&format!("\nDescription:\n{}\n\nDone when:\n{}\n\nHistory:\n", if t.description.is_empty() { "-" } else { &t.description }, if t.acceptance.is_empty() { "-" } else { &t.acceptance }));
     for h in &t.history { s.push_str(&format!("- {h}\n")); }
     s
@@ -351,7 +412,7 @@ fn call(ctx: &Ctx, name: &str, a: &Value) -> Result<String, String> {
                 return Err("A new ticket can only start in backlog or ready".into());
             }
             let role = role_id(ctx, &text_of(a, "role").unwrap_or_default())?;
-            let t = tickets::create(&ctx.dir, NewTicket { title: text_of(a, "title").unwrap_or_default(), description: text_of(a, "description").unwrap_or_default(), acceptance: text_of(a, "done_when").unwrap_or_default(), role, status, next: String::new(), own_copy: None, ..Default::default() }, &ctx.who)?;
+            let t = tickets::create(&ctx.dir, NewTicket { title: text_of(a, "title").unwrap_or_default(), description: text_of(a, "description").unwrap_or_default(), acceptance: text_of(a, "done_when").unwrap_or_default(), role, status, next: String::new(), own_copy: None, hands_off_to: a.get("hands_off_to").and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default(), ..Default::default() }, &ctx.who)?;
             Ok(format!("Raised {}: {}", t.id, t.title))
         }
         "update_ticket" => {
@@ -363,10 +424,20 @@ fn call(ctx: &Ctx, name: &str, a: &Value) -> Result<String, String> {
             if tickets::get(&ctx.dir, &id)?.status == "done" {
                 return Err("This ticket is done. Only the owner can change it now.".into());
             }
+            // the gate (decision 111): a ticket that hands off to another cannot go to review without a handoff, so the next person is never left to find the way again
+            if status.as_deref() == Some("review") {
+                let now = tickets::get(&ctx.dir, &id)?;
+                let hands_to = a.get("hands_off_to").and_then(Value::as_array).map(|l| l.len()).unwrap_or(now.hands_off_to.len());
+                let handoff = text_of(a, "handoff").unwrap_or_else(|| now.handoff.clone());
+                if hands_to > 0 && !tickets::handoff_enough(&handoff) {
+                    return Err("This ticket hands off to another ticket, so it cannot go to review without a handoff. Write it with update_ticket (handoff), in a few sentences: what is finished, what the next person must know before starting, and where to look (files, notes, ticket numbers). Then move it to review.".into());
+                }
+            }
             let role = match text_of(a, "role") { Some(r) => Some(role_id(ctx, &r)?.unwrap_or_default()), None => None };
             let t = tickets::update(&ctx.dir, &id, Patch {
                 title: text_of(a, "title"), description: text_of(a, "description"), acceptance: text_of(a, "done_when"), status, role,
                 next: text_of(a, "next"), waiting: a.get("waiting").and_then(Value::as_bool), note: text_of(a, "note"), own_copy: None, blocked_by: None,
+                hands_off_to: a.get("hands_off_to").and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect()), handoff: text_of(a, "handoff"),
             }, &ctx.who)?;
             Ok(format!("Updated. {}", line(ctx, &t)))
         }
@@ -681,8 +752,8 @@ mod tests {
         assert!(note(&c, "landing-page-brief").contains("
 topic: Landing page
 "), "the topic is written clean, once");
-        save_note(&c, &json!({"title": "Logo colours", "body": "Two colours.", "topic": "Brand"})).unwrap();
-        let said = save_note(&c, &json!({"title": "Hosting", "body": "A small server."})).unwrap();
+        save_note(&c, &json!({"title": "Logo colours", "body": "Two colours, for [[landing-page-brief]].", "topic": "Brand"})).unwrap();
+        let said = save_note(&c, &json!({"title": "Hosting", "body": "A small server for [[landing-page-brief]]."})).unwrap();
         assert!(said.contains("no topic yet") && said.contains("Landing page (1)") && said.contains("Brand (1)"), "{said}");
         // saved again, a note keeps its topic, also when one section changes
         save_note(&c, &json!({"title": "Landing page brief", "id": "landing-page-brief", "kind": "decision", "body": "Approved, again."})).unwrap();
@@ -714,7 +785,7 @@ generated: topics
 - [[landing-page-brief]]: the one-line summary that was written by hand
 ").unwrap();
         save_note(&c, &json!({"title": "Landing page brief", "body": "Approved the refund policy.", "topic": "Landing page"})).unwrap();
-        save_note(&c, &json!({"title": "Hosting", "body": "A small server."})).unwrap();
+        save_note(&c, &json!({"title": "Hosting", "body": "A small server for [[landing-page-brief]]."})).unwrap();
         let list = note(&c, "every-note");
         assert!(list.contains("## Landing page
 
@@ -735,7 +806,7 @@ generated: topics
     fn search_brain_names_the_topic_and_the_notes_linked_with_the_first_note() {
         let c = ctx("related");
         save_note(&c, &json!({"title": "Refund policy", "body": "Refunds take thirty days after the order, see [[credit-table]].", "topic": "Money"})).unwrap();
-        save_note(&c, &json!({"title": "Credit table", "body": "One credit per page of a CV.", "topic": "Money"})).unwrap();
+        save_note(&c, &json!({"title": "Credit table", "body": "One credit per page of a CV, see [[refund-policy]].", "topic": "Money"})).unwrap();
         save_note(&c, &json!({"title": "Launch plan", "body": "The launch waits on the refund policy being approved.
 
 See [[refund-policy]].", "topic": "Plan"})).unwrap();
@@ -747,5 +818,70 @@ See [[refund-policy]].", "topic": "Plan"})).unwrap();
         assert_eq!(near.len(), 2, "{near:?}");
         assert!(near[0].starts_with("credit-table (Credit table; Money)"), "the notes it links to come first: {near:?}");
         assert!(near[1].starts_with("launch-plan"), "{near:?}");
+    }
+
+    #[test]
+    fn a_new_note_must_link_and_must_not_repeat_a_note_a_session_could_update() {
+        let mut c = ctx("rules");
+        save_note(&c, &json!({"title": "How deploys work", "kind": "topic", "body": "Deploys run from main."})).unwrap(); // the first note of an empty brain needs no link
+        let alone = save_note(&c, &json!({"title": "Hosting costs", "body": "A small server."})).unwrap_err();
+        assert!(alone.contains("must link to at least one note"), "{alone}");
+        let again = save_note(&c, &json!({"title": "How deploys run", "body": "Deploys run from main, see [[how-deploys-work]]."})).unwrap_err();
+        assert!(again.contains("Update before you write a new note") && again.contains("how-deploys-work"), "{again}");
+        save_note(&c, &json!({"title": "How deploys run", "new_topic": true, "body": "Another thing, see [[how-deploys-work]]."})).unwrap();
+        assert!(note(&c, "how-deploys-work").contains("## Related") && note(&c, "how-deploys-work").contains("- [[how-deploys-run]]"), "the older note links to the new one");
+        save_note(&c, &json!({"title": "Hosting costs", "body": "A small server, see [[how-deploys-run]]."})).unwrap();
+        assert!(note(&c, "how-deploys-run").contains("[[hosting-costs]]"));
+        // a note saved by another session, never edited by the owner, is updated and not refused
+        c.session = "zzzz9999-0000".into();
+        assert!(save_note(&c, &json!({"id": "hosting-costs", "title": "Hosting costs", "body": "Changed by another session."})).unwrap().starts_with("Updated"));
+    }
+
+    #[test]
+    fn every_tool_says_whose_note_it_is_so_a_session_does_not_guess() {
+        let c = ctx("whose");
+        let dir = brain::dir(&c.project);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("owners-rule.md"), "---
+title: Owners rule
+kind: decision
+date: 2026-11-01
+---
+# Owners rule
+
+Prices are never shown without tax.
+").unwrap();
+        save_note(&c, &json!({"title": "Price tax display", "body": "Prices show with tax, see [[owners-rule]]."})).unwrap();
+        let list = list_notes(&c, &json!({}));
+        assert!(list.contains("owners-rule") && list.contains("<owner's>") && list.contains("price-tax-display") && list.contains("<session>"), "{list}");
+        let notes = brain_search::load_notes(&c.project);
+        assert!(brain_search::read(&notes, "price-tax-display", None, None).unwrap().contains("saved by a session: you may update it"));
+        assert!(brain_search::read(&notes, "owners-rule", None, None).unwrap().contains("the owner's: do not change it"));
+    }
+
+    #[test]
+    fn a_ticket_that_hands_off_cannot_go_to_review_without_a_handoff_and_the_next_person_is_given_it() {
+        let c = ctx("handoff");
+        let call_update = |c: &Ctx, v: Value| call(c, "update_ticket", &v);
+        let a = tickets::create(&c.dir, NewTicket { title: "Build the grid".into(), ..Default::default() }, "the owner").unwrap();
+        let b = tickets::create(&c.dir, NewTicket { title: "Wire the button".into(), ..Default::default() }, "the owner").unwrap();
+        call_update(&c, json!({"id": a.id, "hands_off_to": [b.id]})).unwrap();
+        let refused = call_update(&c, json!({"id": a.id, "status": "review"})).unwrap_err();
+        assert!(refused.contains("cannot go to review without a handoff"), "{refused}");
+        assert!(call_update(&c, json!({"id": a.id, "status": "review", "handoff": "Done."})).is_err(), "one word is not a handoff");
+        call_update(&c, json!({"id": a.id, "status": "review", "handoff": "The grid is finished. Prices are in packages.json. Wire the button to the whatsapp link in the footer file."})).unwrap();
+        assert_eq!(tickets::get(&c.dir, &a.id).unwrap().status, "review");
+        let before = tickets::incoming(&c.dir, &b.id);
+        assert_eq!(before.len(), 1);
+        let p = tickets::prompt_for(&tickets::get(&c.dir, &b.id).unwrap(), "D:\\x", &before);
+        assert!(p.contains("Handoff from") && p.contains("packages.json"), "{p}");
+        // a ticket that hands off to nobody is never held up
+        let solo = tickets::create(&c.dir, NewTicket { title: "Small fix".into(), ..Default::default() }, "the owner").unwrap();
+        call_update(&c, json!({"id": solo.id, "status": "review"})).unwrap();
+        // the file keeps both, and reads back the same
+        let again = tickets::get(&c.dir, &a.id).unwrap();
+        assert_eq!(again.hands_off_to, vec![b.id.clone()]);
+        assert!(again.handoff.contains("packages.json"));
+        assert!(std::fs::read_to_string(c.dir.join(format!("{}.md", a.id))).unwrap().contains("## Handoff"));
     }
 }

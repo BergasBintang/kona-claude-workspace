@@ -6,6 +6,7 @@ import { Select } from "./pick";
 import { deleteWorkflow, listWorkflows, roleLabel, saveWorkflow, type Project, type Role, type Step, type Workflow } from "../lib/api";
 import { Button, Glyph, RoleMark } from "./ui";
 import { Help } from "./Help";
+import { useErrorToast } from "../lib/toast";
 
 const BOX_W = 168, BOX_H = 58, GAP_X = 44, GAP_Y = 26;
 
@@ -65,6 +66,7 @@ export function Workflows({ project, roles, onRun }: { project: Project | null; 
   const [draft, setDraft] = useState<Workflow | null>(null);
   const [pick, setPick] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  useErrorToast(error);
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmStart, setConfirmStart] = useState(false);
@@ -190,7 +192,6 @@ export function Workflows({ project, roles, onRun }: { project: Project | null; 
                 </section>
               )}
 
-              {error && <p role="alert" className="m-0 flex items-start gap-2 text-[14px] leading-5 font-bold text-state-left"><Glyph state="left" size={16} />{error}</p>}
               {note && <p role="status" className="m-0 flex items-start gap-2 text-[14px] leading-5 text-text-secondary"><Glyph state="done" size={16} />{note}</p>}
 
               {confirmStart && (

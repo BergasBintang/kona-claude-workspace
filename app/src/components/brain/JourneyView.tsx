@@ -21,6 +21,7 @@ const wayOf = (e: { from: string; to: string }, active: string): Way => (e.from 
 import { JourneyTable } from "./JourneyTable";
 import { checkText, staleness, ticketFact, type CardFact, type Stale, type TicketFact } from "../../lib/brain/journeystale.ts";
 import { compareMarkers, placeOf, withDrafts, type Marker, type Scan } from "../../lib/brain/journeymarks.ts";
+import { useErrorToast } from "../../lib/toast";
 import { journeyCheck, journeyMarkers, listTickets, mockCards, mockPageText } from "../../lib/api";
 import { journeyCheckPrompt, pagesToRead, readJourneyCheck, type Verdicts } from "../../lib/brain/journeyai.ts";
 
@@ -50,6 +51,7 @@ export function JourneyView({ projectId, accountId, brain, onOpen }: { projectId
   const [scan, setScan] = useState<Scan | null>(() => scans.get(projectId) ?? null);
   const [scanning, setScanning] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
+  useErrorToast(scanError);
   useEffect(() => { setScan(scans.get(projectId) ?? null); setScanError(null); }, [projectId]);
   const marks = useMemo(() => (journey && scan ? compareMarkers(journey, scan) : null), [journey, scan]);
   // a marker the map does not know is drawn as a draft step, in a lane of its own
@@ -244,7 +246,6 @@ export function JourneyView({ projectId, accountId, brain, onOpen }: { projectId
           )}
         </div>
       )}
-      {scanError && <div className="flex items-start gap-2.5 text-[14px] leading-5 text-state-left"><Glyph state="left" size={16} /> {scanError}</div>}
       {scan && (
         <p className="m-0 text-[13px] leading-5 text-text-secondary">
           Scanned {scan.files} files in {scan.ms < 1000 ? `${scan.ms} ms` : `${(scan.ms / 1000).toFixed(1)} s`}: {scan.markers.length} step markers found.

@@ -5,6 +5,7 @@ import { deleteTool, listTools, saveTool, type ToolInfo } from "../lib/api";
 import { Button } from "./ui";
 import { Help } from "./Help";
 import { Select } from "./pick";
+import { useErrorToast } from "../lib/toast";
 
 const FLAGS = ["--version", "-version", "-v", "-V", "version"];
 const field = "bare h-10 border border-line-strong bg-inset px-3 text-[15px] text-text placeholder:text-text-tertiary";
@@ -16,6 +17,7 @@ export function ToolsLibrary({ onChanged }: { onChanged: () => void }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [sure, setSure] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  useErrorToast(error);
   const [busy, setBusy] = useState(false);
 
   const load = () => listTools().then(setTools).catch((e) => setError(String(e)));
@@ -77,7 +79,6 @@ export function ToolsLibrary({ onChanged }: { onChanged: () => void }) {
       ) : (
         <div><Button variant="quiet" small onClick={() => { setDraft(EMPTY); setError(null); }}>+ A new tool</Button></div>
       )}
-      {error && <p role="alert" className="m-0 text-[14px] leading-5 font-bold text-state-left">{error}</p>}
     </section>
   );
 }

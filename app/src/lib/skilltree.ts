@@ -40,3 +40,12 @@ export function nameProblem(branches: Branch[], at: number): string | null {
   if (branches.some((b, i) => i !== at && b.name.trim().toLowerCase() === name.toLowerCase())) return "Two branches have this name.";
   return null;
 }
+
+/** Where Kona's starting tree puts a skill, found in this person's own tree: the place (in their list) of the branch with the same name, or null when the starting tree does not hold the skill,
+ *  or the person has no branch of that name. A skill added from a list goes there; with null the person is asked (or it hangs under the job). */
+export function homeBranch(start: Branch[] | undefined, mine: Branch[], skill: string): number | null {
+  const home = (start ?? []).find((b) => b.skills.includes(skill));
+  if (!home) return null;
+  const at = mine.findIndex((b) => b.name.trim().toLowerCase() === home.name.trim().toLowerCase());
+  return at < 0 ? null : at;
+}

@@ -8,6 +8,7 @@ import { KINDS, addLine, composeSkill, newPath, pathProblem, renameIn, unmention
 import { Button } from "./ui";
 import { IconButton } from "./Icon";
 import { Help } from "./Help";
+import { useErrorToast } from "../lib/toast";
 
 const field = "bare border border-line-strong bg-inset px-3 text-[15px] text-text placeholder:text-text-tertiary";
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+/, "").slice(0, 40);
@@ -27,6 +28,7 @@ export function SkillEditor({ folder, name, onSaved, onClose }: { folder: string
   const [picked, setPicked] = useState(MAIN);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  useErrorToast(error);
   const [leaving, setLeaving] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const nextKey = useRef(0);
@@ -158,7 +160,6 @@ export function SkillEditor({ folder, name, onSaved, onClose }: { folder: string
 
         {missing.length > 0 && <p className="m-0 text-[13px] leading-5 text-text-secondary">Nothing in the steps points at {missing.slice(0, 3).map((m, i) => <span key={m}>{i > 0 && ", "}<span className="font-mono">{m}</span></span>)}{missing.length > 3 && ` and ${missing.length - 3} more`}, so it would never be opened. Say in SKILL.md when to open it.</p>}
         {emptyNew.length > 0 && <p className="m-0 text-[13px] leading-5 text-text-secondary"><span className="font-mono">{emptyNew[0]}</span> is empty. Write something in it or remove it.</p>}
-        {error && <p role="alert" className="m-0 text-[14px] leading-5 font-bold text-state-left">{error}</p>}
         {leaving ? (
           <div role="alert" className="flex flex-wrap items-center gap-3"><span className="text-[14px] leading-5 font-bold">Leave without saving? What you wrote here is lost.</span><Button variant="danger" onClick={onClose}>Leave</Button><Button variant="quiet" onClick={() => setLeaving(false)}>Keep writing</Button></div>
         ) : (

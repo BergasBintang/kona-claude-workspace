@@ -54,6 +54,9 @@ pub struct Role {
     /// tickets run as this role work in their own copy of the repo (a worktree) unless the ticket says otherwise
     #[serde(default)]
     pub own_copy: bool,
+    /// how hard it thinks (Claude Code's `--effort`): low, medium, high, xhigh or max; empty is Claude Code's own choice
+    #[serde(default)]
+    pub effort: String,
 }
 
 impl Role {
@@ -73,6 +76,12 @@ pub struct Profile {
     /// None: the starting voice of this person (so a profile saved before voices existed keeps it)
     #[serde(default)]
     pub voice: Option<VoiceSettings>,
+    /// None: the starting choice of this role (where its tickets work: its own copy of the repo, or the main folder)
+    #[serde(default)]
+    pub own_copy: Option<bool>,
+    /// None keeps what the role has
+    #[serde(default)]
+    pub effort: Option<String>,
 }
 
 /// A skill or connector name that is safe to use as a folder name and as a word on a command line.
@@ -80,10 +89,19 @@ pub fn clean_name(s: &str) -> bool {
     !s.is_empty() && s.len() <= 80 && !s.starts_with('.') && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
 }
 
+/// The levels Claude Code's `--effort` takes
+pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+
+/// A model is a short name (sonnet, opus, haiku, fable) or a full model name, so a new model needs no new Kona: letters, digits and . _ - [ ] only, and not a flag.
+pub fn model_ok(m: &str) -> bool {
+    !m.is_empty() && m.len() <= 60 && m.chars().next().is_some_and(|c| c.is_ascii_alphanumeric()) && m.chars().all(|c| c.is_ascii_alphanumeric() || "._-[]".contains(c))
+}
+
 fn check(p: &Profile) -> Result<Profile, String> {
-    if !["sonnet", "opus", "haiku"].contains(&p.model.as_str()) {
-        return Err("Choose Sonnet, Opus or Haiku".into());
+    if !model_ok(&p.model) {
+        return Err("That is not a model name Claude Code can take: use a name such as sonnet, opus, haiku, fable or a full one such as claude-opus-5-5".into());
     }
+    if let Some(e) = &p.effort { if !e.is_empty() && !EFFORTS.contains(&e.as_str()) { return Err("Effort is one of: low, medium, high, xhigh, max".into()); } }
     if !["plan", "default", "acceptEdits", "auto"].contains(&p.mode.as_str()) {
         return Err("That permission mode is not one Kona offers".into());
     }
@@ -103,13 +121,15 @@ fn check(p: &Profile) -> Result<Profile, String> {
         }
         None => None,
     };
-    Ok(Profile { persona: p.persona.trim().to_string(), brief: p.brief.trim().to_string(), model: p.model.clone(), mode: p.mode.clone(), voice })
+    Ok(Profile { persona: p.persona.trim().to_string(), brief: p.brief.trim().to_string(), model: p.model.clone(), mode: p.mode.clone(), voice, own_copy: p.own_copy, effort: p.effort.clone() })
 }
 
 fn apply(r: &mut Role, p: &Profile) {
     if !p.brief.is_empty() { r.brief = p.brief.clone(); } // an empty brief in the file means "still the starting one"
     r.persona = p.persona.clone(); r.model = p.model.clone(); r.mode = p.mode.clone();
     if let Some(v) = &p.voice { r.voice = v.clone(); }
+    if let Some(c) = p.own_copy { r.own_copy = c; }
+    if let Some(e) = &p.effort { r.effort = e.clone(); }
 }
 
 struct Inner {
@@ -126,7 +146,7 @@ pub struct Roles {
 fn starting(id: &str, person: &str, name: &str, group: &str, mode: &str, needs: &[&str], brief: &str) -> Role {
     Role {
         voice: VoiceSettings::default(), id: id.into(), person: person.into(), name: name.into(), group: group.into(), model: "sonnet".into(), mode: mode.into(), brief: brief.into(), persona: String::new(),
-        needs: needs.iter().map(|s| s.to_string()).collect(), own_copy: id == "frontend" || id == "backend",
+        needs: needs.iter().map(|s| s.to_string()).collect(), own_copy: id == "frontend" || id == "backend", effort: String::new(),
     }
 }
 
@@ -264,7 +284,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("kona-roles-voice-{}", std::process::id()));
         let roles = Roles::load(&dir);
         let kit = roles.get("qa").unwrap();
-        let mut p = Profile { persona: kit.persona.clone(), brief: kit.brief.clone(), model: kit.model.clone(), mode: kit.mode.clone(), voice: Some(kit.voice.clone()) };
+        let mut p = Profile { persona: kit.persona.clone(), brief: kit.brief.clone(), model: kit.model.clone(), mode: kit.mode.clone(), voice: Some(kit.voice.clone()), own_copy: None, effort: None };
         assert!(roles.save("qa", p.clone()).unwrap().voice == kit.voice, "an unchanged voice stays the starting one");
         p.voice = Some(VoiceSettings { language: "Bahasa Indonesia".into(), verbosity: "detailed".into(), humor: "light".into(), emoji: true, address: "Bos".into(), plain: false });
         assert_eq!(roles.save("qa", p.clone()).unwrap().voice.language, "Bahasa Indonesia");
@@ -272,6 +292,41 @@ mod tests {
         p.voice.as_mut().unwrap().verbosity = "loud".into();
         assert!(roles.save("qa", p).is_err(), "a length that Kona does not offer is refused");
         assert_eq!(roles.reset("qa").unwrap().voice, kit.voice, "reset brings the starting voice back");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn where_a_person_works_is_kept_until_reset_and_left_alone_when_not_given() {
+        let dir = std::env::temp_dir().join(format!("kona-roles-copy-{}", std::process::id()));
+        let roles = Roles::load(&dir);
+        let kit = roles.get("product").unwrap();
+        assert!(!kit.own_copy, "the starting choice of a planning role is the main folder");
+        let mut p = Profile { persona: kit.persona.clone(), brief: kit.brief.clone(), model: kit.model.clone(), mode: kit.mode.clone(), voice: None, own_copy: Some(true), effort: None };
+        assert!(roles.save("product", p.clone()).unwrap().own_copy);
+        assert!(Roles::load(&dir).get("product").unwrap().own_copy, "it is kept for the next start");
+        p.own_copy = None;
+        assert!(roles.save("product", p).unwrap().own_copy, "a save that does not say keeps what is there");
+        assert!(!roles.reset("product").unwrap().own_copy, "reset brings the starting choice back");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn any_real_model_name_and_an_effort_level_are_kept_and_nothing_that_could_be_a_flag() {
+        assert!(model_ok("sonnet") && model_ok("fable") && model_ok("claude-opus-5-5") && model_ok("claude-sonnet-5-5[1m]"));
+        assert!(!model_ok("") && !model_ok("--help") && !model_ok("a b") && !model_ok("../x"));
+        let dir = std::env::temp_dir().join(format!("kona-roles-effort-{}", std::process::id()));
+        let roles = Roles::load(&dir);
+        let kit = roles.get("qa").unwrap();
+        assert_eq!(kit.effort, "");
+        let mut p = Profile { persona: kit.persona.clone(), brief: kit.brief.clone(), model: "claude-opus-5-5".into(), mode: kit.mode.clone(), voice: None, own_copy: None, effort: Some("high".into()) };
+        let out = roles.save("qa", p.clone()).unwrap();
+        assert_eq!((out.model.as_str(), out.effort.as_str()), ("claude-opus-5-5", "high"));
+        p.effort = None;
+        assert_eq!(roles.save("qa", p.clone()).unwrap().effort, "high", "a save that does not say keeps it");
+        p.effort = Some("huge".into());
+        assert!(roles.save("qa", p.clone()).is_err());
+        p.effort = Some(String::new());
+        assert_eq!(roles.save("qa", p).unwrap().effort, "", "empty goes back to Claude Code's own choice");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

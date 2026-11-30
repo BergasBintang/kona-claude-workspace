@@ -180,7 +180,18 @@ pub fn load_notes(project: &Path) -> Vec<Note> {
     out
 }
 
+/// Who a session may treat a note as belonging to, said in the tools' answers so nobody has to guess: a note a session saved and the owner never edited is `session` (any session may update it
+/// with save_note), anything else of the project is the `owner's` (written by the owner, edited by the owner, or written by Kona), and Kona's own starter notes are `Kona's`.
+pub fn who(n: &Note) -> &'static str {
+    if n.layer == "starter" { return "Kona's starter note"; }
+    if n.layer != "project" { return ""; }
+    let (meta, _) = front_matter(&n.raw);
+    if meta.get("source").map(String::as_str) == Some("agent") && !meta.contains_key("edited_by") { "saved by a session: you may update it" } else { "the owner's: do not change it, link to it" }
+}
+
 pub struct Hit {
+    /// who may change it: see `who`
+    pub by: &'static str,
     pub note_id: String,
     pub layer: String,
     pub title: String,
@@ -223,7 +234,7 @@ pub fn search(notes: &[Note], question: &str) -> Answer {
         let hits = asked.iter().flat_map(|n| n.sections.iter().take(3).map(move |s| {
             let line = s.text.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#')).unwrap_or("").replace(['*', '`'], "");
             let snippet: String = if line.chars().count() > 220 { format!("{}…", line.chars().take(219).collect::<String>()) } else { line };
-            Hit { note_id: n.id.clone(), layer: n.layer.clone(), title: n.title.clone(), topic: n.topic.clone(), heading: s.heading.clone(), start: s.start, end: s.end, coverage: 1.0, snippet }
+            Hit { by: who(n), note_id: n.id.clone(), layer: n.layer.clone(), title: n.title.clone(), topic: n.topic.clone(), heading: s.heading.clone(), start: s.start, end: s.end, coverage: 1.0, snippet }
         })).take(5).collect();
         return Answer { state: "found", hits };
     }
@@ -293,7 +304,7 @@ pub fn search(notes: &[Note], question: &str) -> Answer {
         let line = s.text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).find(|l| terms(l).iter().any(|t| want.contains(t))).or_else(|| s.text.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#'))).unwrap_or("");
         let clean: String = line.replace(['*', '`'], "");
         let snippet: String = if clean.chars().count() > 220 { format!("{}…", clean.chars().take(219).collect::<String>()) } else { clean };
-        Hit { note_id: note.id.clone(), layer: note.layer.clone(), title: note.title.clone(), topic: note.topic.clone(), heading: s.heading.clone(), start: s.start, end: s.end, coverage: cov, snippet }
+        Hit { by: who(note), note_id: note.id.clone(), layer: note.layer.clone(), title: note.title.clone(), topic: note.topic.clone(), heading: s.heading.clone(), start: s.start, end: s.end, coverage: cov, snippet }
     };
     if top.0 >= 0.8 {
         let floor = (top.0 - 0.25).max(0.5);
@@ -312,20 +323,20 @@ pub fn describe(a: &Answer) -> String {
     };
     for (i, h) in a.hits.iter().enumerate() {
         let topic = if h.topic.is_empty() { String::new() } else { format!(", topic {}", h.topic) };
-        s.push_str(&format!("{}. [{}] {} > {} (note id {}{}, lines {}-{}, covers {}% of the question)\n   {}\n", i + 1, h.layer, h.title, h.heading, h.note_id, topic, h.start, h.end, (h.coverage * 100.0).round(), h.snippet));
+        s.push_str(&format!("{}. [{}] {} > {} (note id {}{}{}, lines {}-{}, covers {}% of the question)\n   {}\n", i + 1, h.layer, h.title, h.heading, h.note_id, topic, if h.by.is_empty() { String::new() } else { format!(", {}", h.by) }, h.start, h.end, (h.coverage * 100.0).round(), h.snippet));
     }
     s.push_str("Read the lines with read_note.");
     s
 }
 
 /// How a `[[link]]` is compared with a note's name or title: no accents, no case, dashes for spaces (the same as `normLink` in the screen's engine.ts).
-fn norm_link(s: &str) -> String {
+pub fn norm_link(s: &str) -> String {
     let f = fold(s);
     f.trim().trim_end_matches(".md").split(|c: char| c.is_whitespace() || c == '_').filter(|x| !x.is_empty()).collect::<Vec<_>>().join("-")
 }
 
 /// The names a note links to with `[[name]]`, `[[name#Heading]]` or `[[name|words]]`.
-fn link_names(raw: &str) -> Vec<String> {
+pub fn link_names(raw: &str) -> Vec<String> {
     let (mut out, mut rest) = (vec![], raw);
     while let Some(i) = rest.find("[[") {
         let after = &rest[i + 2..];
@@ -366,7 +377,9 @@ pub fn read(notes: &[Note], id: &str, from: Option<usize>, to: Option<usize>) ->
     let a = from.unwrap_or(1).max(1);
     let b = to.unwrap_or(a + 119).min(lines.len()).min(a + 199);
     if a > lines.len() { return Err(format!("The note has only {} lines", lines.len())); }
-    Ok(format!("{} (lines {}-{} of {}):\n{}", n.title, a, b, lines.len(), lines[a - 1..b].join("\n")))
+    let by = who(n);
+    let owner = if by.is_empty() { String::new() } else { format!(" [{by}]") };
+    Ok(format!("{}{} (lines {}-{} of {}):\n{}", n.title, owner, a, b, lines.len(), lines[a - 1..b].join("\n")))
 }
 
 #[cfg(test)]

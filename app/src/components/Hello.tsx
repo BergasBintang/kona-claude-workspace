@@ -10,6 +10,7 @@ import { checkForUpdate, useUpdate } from "../lib/update";
 import { groupNames, groupProjects } from "../lib/groups";
 import { prepare, rank } from "../lib/search";
 import { KonaMark } from "./KonaMark";
+import { useErrorToast } from "../lib/toast";
 
 type Status = AccountStatus | "asking";
 
@@ -23,6 +24,7 @@ export function Hello({ projects, accounts, version, note = null, waiting = {}, 
   const [query, setQuery] = useState(""); // the search box: only the projects that match are shown, still in their groups
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  useErrorToast(error);
   const update = useUpdate();
   const busyUpdate = update.phase === "checking" || update.phase === "downloading" || update.phase === "installing";
 
@@ -138,12 +140,10 @@ export function Hello({ projects, accounts, version, note = null, waiting = {}, 
               <span className="text-[28px] leading-8" aria-hidden="true">+</span>
               <span className="text-[15px] font-bold">Add your first project</span>
             </button>
-            {error && <div className="flex items-start justify-center gap-2.5 text-[13px] leading-5 text-state-left"><Glyph state="left" size={16} /> {error}</div>}
           </div>
         </div>
       ) : (
         <>
-          {error && <div className="flex shrink-0 items-start justify-center gap-2.5 px-8 pt-3 text-[13px] leading-5 text-state-left"><Glyph state="left" size={16} /> {error}</div>}
           {/* the groups are stacked from top to bottom, A to Z; the projects of a group sit side by side in one row that scrolls sideways by itself */}
           <div className="min-h-0 flex-1 overflow-y-auto px-8 pt-6 pb-10 [scrollbar-gutter:stable]">
             <div className="mx-auto flex w-full max-w-[1400px] flex-col gap-8">

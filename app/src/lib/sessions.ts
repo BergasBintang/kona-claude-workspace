@@ -103,6 +103,13 @@ const nextId = (p: string) => `${p}-${++counter}`;
 const MODE_WORDS: Record<string, string> = { default: "Ask every time", acceptEdits: "Edits free, commands asked", plan: "Plan only", auto: "Auto" };
 export const modeWord = (m: string) => MODE_WORDS[m] ?? m;
 
+/** When a first message fails and the person has an effort set, and Claude Code's own words mention the effort, say plainly which pairing it refused and where to change it. Any other error is left as it is. */
+export function effortProblem(error: string, model: string, effort?: string): string {
+  if (!effort || !/effort/i.test(error)) return error;
+  const name = model.charAt(0).toUpperCase() + model.slice(1);
+  return `${name} cannot think at the effort "${effort}". Choose another effort for this person in Settings, on the Worker page. Claude Code said: ${error}`;
+}
+
 /** One plain line for a tool call, shown in the transcript. */
 export function summarize(name: string, input: any): string {
   const s = (v: unknown) => (typeof v === "string" ? v : "");

@@ -12,6 +12,7 @@ import { AddButtonDialog, ScriptButtons } from "./term/ScriptButtons";
 import { Button, Glyph, type GlyphState } from "./ui";
 import { Confirm } from "./Confirm";
 import { Help } from "./Help";
+import { useErrorToast } from "../lib/toast";
 
 const PHASE: Record<Phase | "none", { glyph: GlyphState; word: string }> = {
   none: { glyph: "idle", word: "Not started" },
@@ -27,6 +28,7 @@ export function Terminal({ project, visible, onOpenFile }: { project: Project; v
   const [session, setSession] = useState<TermSession | undefined>(() => sessionOf(project.id));
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  useErrorToast(error);
   const [text, setText] = useState("");
   const [files, setFiles] = useState<{ npm: string[]; composer: string[] }>({ npm: [], composer: [] });
   const [own, setOwn] = useState<OwnButton[]>([]);
@@ -140,7 +142,6 @@ export function Terminal({ project, visible, onOpenFile }: { project: Project; v
         {!session && (
           <div className="flex flex-1 flex-col items-center justify-center gap-4 p-8">
             <Button variant="primary" disabled={starting} onClick={() => void start()}>{starting ? "Starting…" : "Start terminal"}</Button>
-            {error && <p role="alert" className="m-0 max-w-[520px] text-center text-[14px] leading-5 text-state-left">{error}</p>}
           </div>
         )}
 

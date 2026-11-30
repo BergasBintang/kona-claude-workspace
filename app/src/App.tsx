@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "r
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getVersion } from "@tauri-apps/api/app";
-import { initialState, loadPlans, reducer, savePlans, type Session } from "./lib/sessions";
+import { effortProblem, initialState, loadPlans, reducer, savePlans, type Session } from "./lib/sessions";
 import { PLAIN_LINES, leftoverOverview, listAccounts, roleLabel, listProjects, accountStatus, getPersona, listRoles, roleKits, samePlace, type Account, type AddResult, type Project, type Persona, type LeftoverOverview, type Role, type RoleKit, type TicketView } from "./lib/api";
 import { TopBar } from "./components/TopBar";
 import { PLACES, type Place } from "./lib/places";
@@ -35,8 +35,13 @@ import { BRAIN_TABS, BrainPlace, type BrainTab } from "./components/brain/Brain"
 import { SERVERS_TABS, ServersPage, type ServersTab } from "./components/ServersPage";
 import { GeneralSettings } from "./components/Settings";
 import { ProjectSettings } from "./components/ProjectSettings";
+import { BOARD_TABS, type BoardView } from "./components/Board";
+import { SETTINGS_TABS, WorkerSettings, type SettingsTab } from "./components/WorkerSettings";
 import { groupNames } from "./lib/groups";
-import { Button, Glyph } from "./components/ui";
+import { Toasts } from "./components/Toasts";
+import { computerSkills, defaultRoleKit } from "./lib/api";
+import { useFreshSkills } from "./lib/newskills";
+import { toastFail, toastOk } from "./lib/toast";
 import { autoNoteOn, buildDigest, writeSessionNote } from "./lib/brain/summary.ts";
 import { localDate, redact } from "./lib/brain/text.ts";
 import { loadZoom, stepZoom } from "./lib/zoom";
@@ -84,12 +89,17 @@ export default function App() {
   const guards = useRef<Record<string, Guard | null>>({}); // each sheet, shown or minimized, so it can be asked before it is closed
   const [keptAsk, setKeptAsk] = useState<{ reasons: string[]; go: () => void } | null>(null); // minimized pages that are still going, when the owner goes home
   const [brainTab, setBrainTab] = useState<BrainTab>("map");
+  const [boardView, setBoardViewState] = useState<BoardView>(() => { try { return localStorage.getItem("kona.board.view") === "flow" ? "flow" : "kanban"; } catch { return "kanban"; } });
+  const setBoardView = (v: BoardView) => { setBoardViewState(v); try { localStorage.setItem("kona.board.view", v); } catch { /* the page works without it */ } };
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("project");
   const [serversTab, setServersTab] = useState<ServersTab>("connections");
   const [fileTarget, setFileTarget] = useState<{ path: string; n: number } | null>(null); // a file the terminal asked to see in Files
   const [personError, setPersonError] = useState<string | null>(null);
   const [dismissed, setDismissed] = useState<Record<string, true>>({}); // sessions the owner put away with New conversation: they stay in the list of what ran, but are not shown with the person
   const [kits, setKits] = useState<Record<string, RoleKit>>({}); // what each role may use in the open project (its skills and connectors)
-  const [notice, setNotice] = useState<string | null>(null);
+  // the toasts at the bottom right (lib/toast.ts): a notice, or a failure; drawn by <Toasts />
+  const setNotice = (t: string | null) => { if (t) toastOk(t); };
+  const failNotice = toastFail;
   const [officeMap, setOfficeMap] = useState<OfficeMap>(STANDARD); // the office of the open project: its own map, or the standard one
   const [ownMap, setOwnMap] = useState(false); // the project has a map of its own
   const told = useRef(new Set<string>()); // the projects whose office was told about missing pieces in this run (once is enough)
@@ -126,8 +136,6 @@ export default function App() {
     return () => { live = false; clearTimeout(t); };
   }, []);
 
-  // a notice goes away by itself after a few seconds
-  useEffect(() => { if (!notice) return; const t = setTimeout(() => setNotice(null), 9000); return () => clearTimeout(t); }, [notice]);
 
   // messages that waited for an answer go as soon as the person is ready again (one at a time, in order); this lives here, not in the chat, so it works with the page closed or minimized
   const sendingQueue = useRef<Set<string>>(new Set());
@@ -183,13 +191,33 @@ export default function App() {
   };
 
   const project = useMemo(() => projects?.find((p) => p.id === projectId) ?? projects?.[0] ?? null, [projects, projectId]);
+  // the skills that come with Kona and this project does not have yet: the new ones among them are counted on the Skills tab of every person (decision 114)
+  const [builtinSkills, setBuiltinSkills] = useState<string[] | null>(null);
+  useEffect(() => {
+    if (!project || !accountsReady) { setBuiltinSkills(null); return; }
+    let live = true;
+    computerSkills(accountOf(project), project.folder).then((l) => { if (live) setBuiltinSkills(l.filter((s) => s.source === "builtin").map((s) => s.name)); }).catch(() => { if (live) setBuiltinSkills(null); });
+    return () => { live = false; };
+  }, [project?.id, project?.folder, accountsReady, greeted, kits]); // eslint-disable-line react-hooks/exhaustive-deps -- read again on entering the project and whenever a person's skills change
+  // and each person's starting tree: the skills Kona planned for them that they do not have (the banner over their tree is about these)
+  const [startKits, setStartKits] = useState<Record<string, RoleKit>>({});
+  useEffect(() => {
+    if (!project || roles.length === 0) { setStartKits({}); return; }
+    let live = true;
+    Promise.all(roles.map((r) => defaultRoleKit(r.id).then((k) => [r.id, k] as const).catch(() => null))).then((all) => { if (live) setStartKits(Object.fromEntries(all.filter((x): x is readonly [string, RoleKit] => x !== null))); });
+    return () => { live = false; };
+  }, [project?.id, roles]); // eslint-disable-line react-hooks/exhaustive-deps
+  const startMissing = useMemo(() => Object.fromEntries(roles.filter((r) => r.id in kits && r.id in startKits).map((r) => [r.id, startKits[r.id].skills.filter((n) => !kits[r.id].skills.includes(n))])) as Record<string, string[]>, [roles, kits, startKits]);
+  const freshSkills = useFreshSkills(builtinSkills === null ? null : [...new Set([...builtinSkills, ...Object.values(startMissing).flat()])]);
+  /** how many new skills a person has to look at: the ones Kona has that the project lacks (everybody sees those) and the ones their own starting tree holds that they do not have */
+  const freshFor = (roleId: string) => freshSkills.filter((n) => (builtinSkills ?? []).includes(n) || (startMissing[roleId] ?? []).includes(n)).length;
   // what each role may use in this project (its skills and connectors) is kept in the project, so it is read again whenever the project changes
   useEffect(() => {
     if (!project) { setKits({}); return; }
     let live = true;
     roleKits(project.folder).then((k) => { if (live) setKits(k); }).catch(() => { if (live) setKits({}); });
     return () => { live = false; };
-  }, [project?.folder]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [project?.folder, greeted]); // eslint-disable-line react-hooks/exhaustive-deps -- also read again on entering the project, in case a kit was changed on disk meanwhile
   // the office of a project is kept in the project (.kona/office-map.json); a project with none, or with one that cannot be read, shows the standard office and its file is left as it is
   useEffect(() => {
     setEditing(false);
@@ -394,7 +422,7 @@ export default function App() {
       setLastAccount(accountId); remember("kona.account", accountId);
       dispatch({ type: "user-sent", sessionId: id, text, images: images.map((i) => i.url) });
       await invoke("send_message", { sessionId: id, text, images: images.map((i) => ({ media_type: i.mediaType, data: i.data })) });
-    } catch (e) { setPersonError(String(e)); }
+    } catch (e) { setPersonError(effortProblem(String(e), role.model, role.effort)); }
   };
 
   // Start a session from a ticket card: the role's model, mode and account, the voice as set, and the ticket told to Claude.
@@ -516,6 +544,7 @@ export default function App() {
                   onAdd={() => setWelcomeView("add")} onOpenSettings={() => setWelcomeView("settings")} onProjects={setProjects} />}
         </div>
         <UpdateCard running={state.order.filter((id) => state.sessions[id].run !== "ended").length} />
+        <Toasts />
       </div>
     );
   }
@@ -526,14 +555,15 @@ export default function App() {
     switch (which) {
       case "files": return <Files project={project} target={fileTarget} onUsed={() => setFileTarget(null)} />;
       case "mockups": return <Mockups project={project} send={{ designer: roles.find((r) => r.id === "design")?.person || "the designer", draft: draftMockupTicket, start: startTicket }} />;
-      case "settings": return <ProjectSettings project={project} accounts={accounts} groups={groupNames(projects)} runningHere={state.order.filter((id) => state.sessions[id].run !== "ended" && samePlace(state.sessions[id].folder, project.folder)).length}
+      case "settings": if (settingsTab === "worker") return <WorkerSettings roles={roles} onSaved={(saved) => setRoles((all) => all.map((r) => (r.id === saved.id ? saved : r)))} />;
+        return <ProjectSettings project={project} accounts={accounts} groups={groupNames(projects)} runningHere={state.order.filter((id) => state.sessions[id].run !== "ended" && samePlace(state.sessions[id].folder, project.folder)).length}
         onProject={(next) => setProjects((cur) => (cur ?? []).map((p) => (p.id === next.id ? next : p)))}
         onRemoved={(id) => { setProjects((cur) => (cur ?? []).filter((p) => p.id !== id)); setProjectId(null); remember("kona.project", ""); setPlace("office"); setPerson(null); setWelcomeView("home"); setGreeted(false); }} />;
       case "servers": return <ServersPage project={project} roles={roles} tab={serversTab} accountId={accountOf(project)} sessions={projectSessions()} onKits={setKits} onOpenFile={(path) => { setFileTarget({ path, n: Date.now() }); openPlace("files"); }} />;
       case "brain": return <BrainPlace project={project} tab={brainTab} onTab={setBrainTab} onAsk={askClaude} />;
       case "leftovers": return <Leftovers state={state} roles={roles} overview={loHere} folder={project?.folder}onRefresh={() => { void leftoverOverview().then(setLo); }} />;
       case "worktrees": return <Worktrees project={project} onChanged={() => {}} />;
-      case "board": return <Board project={project} roles={roles} state={state} onStart={startTicket} onOpenSession={(id) => openPerson(state.sessions[id]?.roleId ?? "secretary")} />;
+      case "board": return <Board project={project} roles={roles} state={state} view={boardView} onFail={failNotice} onStart={startTicket} onOpenSession={(id) => openPerson(state.sessions[id]?.roleId ?? "secretary")} />;
       case "workflows": return <Meeting project={project} roles={roles} runs={runner.runs} sessions={state.sessions} dispatch={dispatch} onRun={async (w) => { await runner.startRun(w); }} onStop={(id) => void runner.stop(id)} onRetry={runner.retry} onRemove={(id) => void runner.remove(id)} onSay={runner.say} />;
       case "costs": return <Costs project={project} roles={roles} accounts={accounts} />;
       default: return null;
@@ -560,7 +590,9 @@ export default function App() {
         const which = ref.id as Place;
         const info = PLACES.find((x) => x.id === which);
         const brainTabs = which === "brain" ? { tabs: BRAIN_TABS, active: brainTab, onTab: (id: string) => setBrainTab(id as BrainTab), keepDraftOnTab: true }
-          : which === "servers" ? { tabs: SERVERS_TABS, active: serversTab, onTab: (id: string) => setServersTab(id as ServersTab), keepDraftOnTab: true } : {};
+          : which === "servers" ? { tabs: SERVERS_TABS, active: serversTab, onTab: (id: string) => setServersTab(id as ServersTab), keepDraftOnTab: true }
+          : which === "board" ? { tabs: BOARD_TABS, active: boardView, onTab: (id: string) => setBoardView(id as BoardView), keepDraftOnTab: true }
+          : which === "settings" ? { tabs: SETTINGS_TABS, active: settingsTab, onTab: (id: string) => setSettingsTab(id as SettingsTab), keepDraftOnTab: true } : {};
         return <Sheet key={key} pageKey={key} hidden={hidden} title={info?.label ?? which} {...brainTabs} onClose={() => endPage(key)} onMinimize={() => { if (hidden) return; keepShown(); }} busy={() => busyOf(key)} registry={guards} guard={sheetGuard}>{pageOf(which)}</Sheet>;
       }
       const role = roles.find((r) => r.id === ref.id);
@@ -568,10 +600,10 @@ export default function App() {
       const mine = sessionOf(role.id);
       const myTab: PersonTab = tabs[role.id] || "chat";
       return (
-        <Sheet key={key} pageKey={key} hidden={hidden} title={roleLabel(role)} tabs={PERSON_TABS} active={myTab} onTab={(id) => setTabs((m) => ({ ...m, [role.id]: id as PersonTab }))} keepDraftOnTab onClose={() => endPage(key)} onMinimize={() => { if (hidden) return; keepShown(); }} registry={guards} guard={sheetGuard}>
+        <Sheet key={key} pageKey={key} hidden={hidden} title={roleLabel(role)} tabs={freshFor(role.id) > 0 ? PERSON_TABS.map((t) => (t.id === "skills" ? { ...t, label: `Skills · ${freshFor(role.id)} new` } : t)) : PERSON_TABS} active={myTab} onTab={(id) => setTabs((m) => ({ ...m, [role.id]: id as PersonTab }))} keepDraftOnTab onClose={() => endPage(key)} onMinimize={() => { if (hidden) return; keepShown(); }} registry={guards} guard={sheetGuard}>
           <PersonSheet tab={myTab} onTab={(t) => setTabs((m) => ({ ...m, [role.id]: t }))} role={role} project={project} session={mine} history={history} historyMore={historyMore} onHistoryMore={showMoreHistory} accountId={accountOf(project)} kit={kits[role.id] ?? { skills: [], mcp: [], notes: {} }} error={hidden ? null : personError} dispatch={dispatch as (a: unknown) => void}
             onFirst={(text, images) => void sendFirst(role, text, images)} onResume={(e) => void resume(role, e)} onNew={() => mine && void newConversation(mine)} onNote={() => mine && void noteSession(mine.id, true)}
-            onSaveAnswer={(text) => mine && void saveAnswer(mine.id, text)} onSaved={(saved) => setRoles((all) => all.map((r) => (r.id === saved.id ? saved : r)))} onKitSaved={(id, kit) => setKits((all) => ({ ...all, [id]: kit }))} />
+            onSaveAnswer={(text) => mine && void saveAnswer(mine.id, text)} onKitSaved={(id, kit) => setKits((all) => ({ ...all, [id]: kit }))} />
         </Sheet>
       );
     });
@@ -603,13 +635,7 @@ export default function App() {
           </Confirm>
         )}
         <UpdateCard running={state.order.filter((id) => state.sessions[id].run !== "ended").length} />
-        {notice && (
-          <div role="status" className="absolute right-6 bottom-6 z-20 flex max-w-[440px] items-start gap-3 px-card px-shadow p-2">
-            <Glyph state="done" size={20} />
-            <span className="text-[14px] leading-5 text-text-secondary">{notice}</span>
-            <Button variant="ghost" tiny className="ml-2" onClick={() => setNotice(null)}>Close</Button>
-          </div>
-        )}
+        <Toasts />
       </div>
     </div>
   );

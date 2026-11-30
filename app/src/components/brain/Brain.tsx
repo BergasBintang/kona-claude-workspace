@@ -19,6 +19,9 @@ import { Help } from "../Help";
 import { findNotes } from "../../lib/brain/finder.ts";
 import { usePageActive } from "../../lib/pageactive";
 
+/** What tells two readings of the notes apart: each note, where it is kept, when it changed and how long it is */
+export const brainStamp = (d: BrainData) => `${d.memory_dir ?? ""}\n${d.notes.map((n) => `${n.layer}|${n.id}|${n.mtime}|${n.text.length}`).join("\n")}`;
+
 export type BrainTab = "map" | "notes" | "journey" | "ask" | "report";
 /** The pages of the Brain, shown as tabs in the sheet's title bar (App.tsx holds which one is open). */
 export const BRAIN_TABS: { id: BrainTab; label: string }[] = [{ id: "map", label: "Map" }, { id: "notes", label: "Notes" }, { id: "journey", label: "Journey" }, { id: "ask", label: "Ask" }, { id: "report", label: "Report" }];
@@ -62,6 +65,19 @@ export function BrainPlace({ project, tab, onTab, onAsk }: { project: Project; t
     wantedList(project.id).then(setWanted).catch(() => setWanted([]));
   }, [project.id]);
   useEffect(() => { setData(null); setOpen(null); setTurns([]); setSearch(""); load(); }, [load]);
+  // a note that a session (or another window) writes shows up by itself, like a new ticket on the Board: while the page is on screen the notes are read again every three seconds, and the
+  // page changes only when something is different (the same notes give the same stamp, so nothing redraws, and a note being written here is not touched: its text is its own until saved)
+  useEffect(() => {
+    if (!pageActive) return;
+    const t = setInterval(() => {
+      if (document.hidden) return;
+      loadBrain(project.id).then((d) => setData((cur) => (cur && brainStamp(cur) === brainStamp(d) ? cur : d))).catch(() => { /* the next read tries again */ });
+      wantedList(project.id).then((w) => setWanted((cur) => (JSON.stringify(cur) === JSON.stringify(w) ? cur : w))).catch(() => { /* the next read tries again */ });
+    }, 3000);
+    return () => clearInterval(t);
+  }, [pageActive, project.id]);
+  // the open note was removed from outside (by a session or another window): go back to the list instead of showing an empty editor
+  useEffect(() => { if (data && open && open !== "" && !data.notes.some((n) => n.id === open)) { setOpen(null); setNotice("That note was removed."); } }, [data, open]);
   useEffect(() => { if (!notice) return; const t = setTimeout(() => setNotice(null), 9000); return () => clearTimeout(t); }, [notice]);
 
   const raw = useMemo<RawNote[]>(() => [...(data?.notes ?? []).map((n) => ({ ...n, layer: n.layer as Layer })), ...starterNotes], [data]);

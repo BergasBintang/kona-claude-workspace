@@ -7,6 +7,7 @@ import { Button, Glyph } from "./ui";
 import { Confirm } from "./Confirm";
 import { Help } from "./Help";
 import { Select } from "./pick";
+import { useErrorToast } from "../lib/toast";
 
 const DEFAULT = "default";
 
@@ -19,6 +20,7 @@ export function ProjectSettings({ project, accounts, groups, runningHere, onProj
   const [group, setGroup] = useState(project.group ?? "");
   const [saved, setSaved] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  useErrorToast(error);
   const [drop, setDrop] = useState(false);
 
   useEffect(() => { setName(project.name); setGroup(project.group ?? ""); }, [project.id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -46,13 +48,13 @@ export function ProjectSettings({ project, accounts, groups, runningHere, onProj
   const h2 = "m-0 text-[18px] leading-7 font-bold";
 
   return (
-    <main className="flex min-w-0 flex-1 flex-col overflow-y-auto">
-      <div className="flex w-full max-w-[720px] flex-col gap-8 px-8 pt-8 pb-10">
+    <main className="@container flex min-w-0 flex-1 flex-col overflow-y-auto">
+      <div className="flex w-full max-w-[1200px] flex-col gap-8 px-8 pt-8 pb-10">
         <div role="status" aria-live="polite" className="min-h-5 empty:hidden">
           {saved && <span className="flex items-center gap-2 text-[14px] leading-5 text-text-secondary"><Glyph state="done" size={16} />Saved. {saved}</span>}
         </div>
-        {error && <div className="flex items-start gap-2.5 text-[14px] leading-5 text-state-left"><Glyph state="left" size={16} /> {error}</div>}
 
+        <div className="grid grid-cols-1 items-start gap-x-16 gap-y-8 @3xl:grid-cols-2">
         <section className="flex flex-col gap-3" aria-label="Account">
           <div className="flex items-center gap-2.5"><h2 className={h2}>Account</h2><Help title="Account"><p className="m-0">Every session in this project runs on this Claude login and spends its plan.</p><p className="m-0">The accounts themselves (adding one, signing in) are in Settings on the welcome page.</p></Help></div>
           <div className="max-w-[420px]">
@@ -107,6 +109,8 @@ export function ProjectSettings({ project, accounts, groups, runningHere, onProj
             <Button variant="quiet" small onClick={() => void revealItemInDir(project.folder)}>Show in Explorer</Button>
           </div>
         </section>
+
+        </div>
 
         <section className="flex flex-col gap-3" aria-label="Remove">
           <h2 className={h2}>Remove</h2>

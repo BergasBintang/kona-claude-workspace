@@ -14,6 +14,7 @@ import { MultiSelect, Select } from "./pick";
 import { useDismiss } from "./pick/parts";
 import { Help } from "./Help";
 import { cleanPort, configEntry, gitAddress, serverEntry } from "../lib/sshconfig";
+import { useErrorToast } from "../lib/toast";
 
 const blank = (project_id: string, kind = ""): Server => ({
   id: "", project_id, label: "", host: "", port: 22, user: kind === "github" ? "git" : "", key_path: "", fingerprints: [], roles: [], notes: "",
@@ -90,6 +91,7 @@ export function Servers({ project, roles, extra }: { project: Project; roles: Ro
   const [list, setList] = useState<Server[] | null>(null);
   const [draft, setDraft] = useState<Server | null>(null);
   const [error, setError] = useState<string | null>(null);
+  useErrorToast(error);
   const [busy, setBusy] = useState(false);
   const [confirmDrop, setConfirmDrop] = useState<Server | null>(null);
   const [look, setLook] = useState<{ server: Server; prints?: Fingerprint[]; error?: string } | null>(null); // the fingerprint dialog
@@ -229,7 +231,6 @@ export function Servers({ project, roles, extra }: { project: Project; roles: Ro
         )}
         <MultiSelect label="Roles that may use this" values={d.roles} onChange={(v) => set({ roles: v })} placeholder="None: no role can connect" options={roleOptions} />
         <label className="flex flex-col gap-2"><span className={label}>Notes (no passwords or keys)</span><textarea value={d.notes} onChange={(e) => set({ notes: e.target.value })} rows={2} aria-label="Notes" className="px-field resize-y p-2 text-[15px] leading-6 text-text" /></label>
-        {error && <div className="flex items-start gap-2.5 text-[13px] leading-5 text-state-left"><Glyph state="left" size={16} /> {error}</div>}
         <div className="flex justify-end gap-3"><Button variant="quiet" onClick={() => setDraft(null)}>Cancel</Button><Button onClick={() => save(d)} disabled={busy || !ready}>{busy ? "Saving…" : "Save"}</Button></div>
       </section>
     );

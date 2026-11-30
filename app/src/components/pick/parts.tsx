@@ -74,7 +74,10 @@ export function usePlace(open: boolean, anchor: RefObject<HTMLElement | null>): 
     const below = window.innerHeight - r.bottom - 12;
     const above = r.top - 12;
     const up = below < 260 && above > below;
-    setPlace({ left: r.left, width: r.width, ...(up ? { bottom: window.innerHeight - r.top + 6 } : { top: r.bottom + 6 }), maxHeight: Math.min(380, Math.max(160, up ? above : below)) });
+    // the list is as wide as its box, but never narrower than 340, so the hint under each choice is not cut off in a small box; it stays inside the window
+    const width = Math.min(Math.max(r.width, 340), window.innerWidth - 24);
+    const left = Math.max(12, Math.min(r.left, window.innerWidth - 12 - width));
+    setPlace({ left, width, ...(up ? { bottom: window.innerHeight - r.top + 6 } : { top: r.bottom + 6 }), maxHeight: Math.min(380, Math.max(160, up ? above : below)) });
   }, [open, anchor]);
   return place;
 }

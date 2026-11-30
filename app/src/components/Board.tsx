@@ -2,12 +2,20 @@
 // core. Agents raise and update cards through the built-in tool server, so the board polls every two seconds while it is open.
 // Agents may move a card up to Review; only the owner moves one to Done (the core and the tool server both enforce that for agents).
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createTicket, listTickets, removeTicket, roleLabel, updateTicket, worktreeStatus, type Project, type Role, type TicketView, type WorktreeStatus } from "../lib/api";
+import { createTicket, linkSuggest, listTickets, removeTicket, roleLabel, updateTicket, worktreeStatus, type Project, type Role, type TicketView, type WorktreeStatus } from "../lib/api";
 import { dollars, type State } from "../lib/sessions";
 import { Button, Glyph, RoleMark } from "./ui";
-import { Select } from "./pick";
+import { MultiSelect, Select } from "./pick";
+import { FlowView } from "./FlowView";
+import { finishedChains, flowChains, flowEdges } from "../lib/flow";
+import { useErrorToast } from "../lib/toast";
+import { applyPlan, readSuggestions, suggestPrompt, type Suggestion } from "../lib/linksuggest";
 import { Confirm } from "./Confirm";
 import { Help } from "./Help";
+
+/** The two pages of the Board, switched in the top bar of its sheet like the tabs of the other places */
+export type BoardView = "kanban" | "flow";
+export const BOARD_TABS: { id: BoardView; label: string }[] = [{ id: "kanban", label: "Kanban" }, { id: "flow", label: "Flow" }];
 
 export const COLUMNS = [
   { id: "backlog", name: "Backlog", says: "Ideas and things to do someday" },
@@ -55,24 +63,27 @@ function Card({ t, role, live, active, waits, onOpen }: { t: TicketView; role?: 
   );
 }
 
-type Draft = { title: string; description: string; acceptance: string; role: string; status: string; next: string; waiting: boolean; own_copy: string };
-const draftOf = (t: TicketView | null): Draft => ({ title: t?.title ?? "", description: t?.description ?? "", acceptance: t?.acceptance ?? "", role: t?.role ?? "", status: t?.status ?? "backlog", next: t?.next ?? "", waiting: t?.waiting ?? false, own_copy: t?.own_copy ?? "auto" });
+type Draft = { title: string; description: string; acceptance: string; role: string; status: string; next: string; waiting: boolean; own_copy: string; hands_off_to: string; handoff: string }; // hands_off_to is the ticket numbers joined with commas, so a draft compares as plain text
+const draftOf = (t: TicketView | null): Draft => ({ title: t?.title ?? "", description: t?.description ?? "", acceptance: t?.acceptance ?? "", role: t?.role ?? "", status: t?.status ?? "backlog", next: t?.next ?? "", waiting: t?.waiting ?? false, own_copy: t?.own_copy ?? "auto", hands_off_to: (t?.hands_off_to ?? []).join(","), handoff: t?.handoff ?? "" });
 const field = "border border-line-strong bg-inset px-3.5 text-[15px] text-text placeholder:text-text-tertiary";
 
-function Drawer({ project, roles, ticket, state, guardDone, onClose, onSaved, onRemoved, onStart, onOpenSession }: {
-  project: Project; roles: Role[]; ticket: TicketView | null; state: State; guardDone: (t: TicketView) => Promise<boolean>; onClose: () => void;
-  onSaved: (id: string) => void; onRemoved: () => void; onStart: (t: TicketView) => Promise<void>; onOpenSession: (id: string) => void;
+const idsOf = (s: string) => s.split(",").map((x) => x.trim()).filter(Boolean);
+
+function Drawer({ project, roles, others, ticket, state, onFail, guardDone, onClose, onSaved, onRemoved, onStart, onOpenSession }: {
+  project: Project; roles: Role[]; /** every ticket except this one, to choose where it hands off to */ others: TicketView[]; ticket: TicketView | null; state: State; guardDone: (t: TicketView) => Promise<boolean>; onClose: () => void;
+  onFail: (text: string) => void; /** a failure is told in the toast at the bottom right, not at the bottom of the dialog where it has to be scrolled to */ onSaved: (id: string) => void; onRemoved: () => void; onStart: (t: TicketView) => Promise<void>; onOpenSession: (id: string) => void;
 }) {
   const fresh = ticket === null;
   const [draft, setDraft] = useState<Draft>(draftOf(ticket));
   const [error, setError] = useState<string | null>(null);
+  useErrorToast(error);
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const base = useRef<Draft>(draftOf(ticket));
   const [wt, setWt] = useState<WorktreeStatus | null>(null);
   useEffect(() => { if (!ticket?.worktree) { setWt(null); return; } worktreeStatus(project.id, ticket.id).then(setWt).catch(() => setWt(null)); }, [ticket?.id, ticket?.worktree, ticket?.updated, project.id]); // eslint-disable-line react-hooks/exhaustive-deps
   // changes whenever anything the drawer shows changes (the time alone is only to the minute)
-  const stamp = ticket ? JSON.stringify([ticket.id, ticket.updated, ticket.title, ticket.status, ticket.role, ticket.next, ticket.waiting, ticket.description, ticket.acceptance, ticket.history.length, ticket.own_copy, ticket.branch]) : "new";
+  const stamp = ticket ? JSON.stringify([ticket.id, ticket.updated, ticket.title, ticket.status, ticket.role, ticket.next, ticket.waiting, ticket.description, ticket.acceptance, ticket.history.length, ticket.own_copy, ticket.branch, ticket.hands_off_to, ticket.handoff]) : "new";
   const dirty = JSON.stringify(draft) !== JSON.stringify(base.current);
 
   // a card changed by an agent shows up here, unless the owner is in the middle of typing
@@ -89,12 +100,12 @@ function Drawer({ project, roles, ticket, state, guardDone, onClose, onSaved, on
     setBusy(true); setError(null);
     try {
       if (fresh) {
-        const t = await createTicket(project.id, { title: draft.title, description: draft.description, acceptance: draft.acceptance, role: draft.role || null, status: draft.status, next: draft.next, own_copy: draft.own_copy });
+        const t = await createTicket(project.id, { title: draft.title, description: draft.description, acceptance: draft.acceptance, role: draft.role || null, status: draft.status, next: draft.next, own_copy: draft.own_copy, hands_off_to: idsOf(draft.hands_off_to) });
         onSaved(t.id);
       } else {
         if (draft.status === "done" && base.current.status !== "done" && !(await guardDone(ticket!))) { setBusy(false); return; }
         const b = base.current; const patch: Record<string, unknown> = {};
-        (Object.keys(draft) as (keyof Draft)[]).forEach((k) => { if (draft[k] !== b[k]) patch[k] = draft[k]; });
+        (Object.keys(draft) as (keyof Draft)[]).forEach((k) => { if (draft[k] !== b[k]) patch[k] = k === "hands_off_to" ? idsOf(draft.hands_off_to) : draft[k]; });
         await updateTicket(project.id, ticket!.id, patch);
         onSaved(ticket!.id);
       }
@@ -104,7 +115,7 @@ function Drawer({ project, roles, ticket, state, guardDone, onClose, onSaved, on
     if (!confirm) { setConfirm(true); return; }
     try { await removeTicket(project.id, ticket!.id); onRemoved(); } catch (e) { setError(String(e)); }
   };
-  const start = async () => { setBusy(true); setError(null); try { await onStart(ticket!); } catch (e) { setError(String(e)); } finally { setBusy(false); } };
+  const start = async () => { setBusy(true); setError(null); try { await onStart(ticket!); } catch (e) { onFail(`Could not start the session. ${String(e)}`); } finally { setBusy(false); } };
 
   const role = roles.find((r) => r.id === draft.role);
   const canStart = !fresh && !dirty && draft.role !== "" && ticket!.status !== "done";
@@ -151,8 +162,16 @@ function Drawer({ project, roles, ticket, state, guardDone, onClose, onSaved, on
           <span className="text-[13px] leading-5 font-bold text-text-secondary">Done when</span>
           <textarea value={draft.acceptance} onChange={(e) => set({ acceptance: e.target.value })} rows={3} aria-label="Done when" className={`py-3 leading-6 ${field}`} placeholder="How you can tell it is finished." />
         </label>
+        <MultiSelect label="Hands off to" values={idsOf(draft.hands_off_to)} onChange={(v) => set({ hands_off_to: v.join(",") })} placeholder="No ticket carries on from this one"
+          options={others.map((o) => ({ value: o.id, label: `${o.id} ${o.title}`, hint: o.status }))} />
         {!fresh && (
           <>
+            {idsOf(draft.hands_off_to).length > 0 && (
+              <label className="flex flex-col gap-2">
+                <span className="text-[13px] leading-5 font-bold text-text-secondary">Handoff</span>
+                <textarea value={draft.handoff} onChange={(e) => set({ handoff: e.target.value })} rows={4} aria-label="Handoff" className={`py-3 leading-6 ${field}`} placeholder="What is finished, what the next person must know before starting, and where to look." />
+              </label>
+            )}
             <label className="flex flex-col gap-2">
               <span className="text-[13px] leading-5 font-bold text-text-secondary">Next step</span>
               <input value={draft.next} onChange={(e) => set({ next: e.target.value })} aria-label="Next step" className={`h-11 ${field}`} placeholder="What should happen next." />
@@ -185,7 +204,6 @@ function Drawer({ project, roles, ticket, state, guardDone, onClose, onSaved, on
             </div>
           </>
         )}
-        {error && <div className="flex items-start gap-2.5 text-[13px] leading-5 text-state-left"><Glyph state="left" size={16} /> {error}</div>}
       </div>
       <div className="flex flex-col gap-3 border-t border-line-subtle px-3 pt-4 pb-1">
         {!fresh && (
@@ -204,11 +222,17 @@ function Drawer({ project, roles, ticket, state, guardDone, onClose, onSaved, on
   );
 }
 
-export function Board({ project, roles, state, onStart, onOpenSession }: {
-  project: Project; roles: Role[]; state: State; onStart: (t: TicketView) => Promise<void>; onOpenSession: (id: string) => void;
+export function Board({ project, roles, state, view, onFail, onStart, onOpenSession }: {
+  project: Project; roles: Role[]; state: State; view: BoardView; onFail: (text: string) => void; onStart: (t: TicketView) => Promise<void>; onOpenSession: (id: string) => void;
 }) {
   const [tickets, setTickets] = useState<TicketView[] | null>(null);
   const [openId, setOpenId] = useState<string | null>(null); // "" is a new ticket
+  const [showFinished, setShowFinished] = useState(false); // the Flow page puts away the chains whose tickets are all done, unless this is on
+  // suggested links (decision 112): asked on request, shown dashed on the Flow page, and made only when the owner ticks them and presses Apply
+  type Suggest = { stage: "ask" } | { stage: "running" } | { stage: "none" } | { stage: "ready"; items: Suggestion[]; ticked: string[] };
+  const [suggest, setSuggest] = useState<Suggest | null>(null);
+  const looseCount = useMemo(() => { const all = tickets ?? []; const loose = flowChains(all, flowEdges(all)).find((c) => !c.linked); return loose ? loose.ids.filter((id) => all.find((t) => t.id === id)?.status !== "done").length : 0; }, [tickets]);
+  const finishedCount = useMemo(() => finishedChains(tickets ?? [], flowEdges(tickets ?? [])).size, [tickets]);
   const [over, setOver] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [unmerged, setUnmerged] = useState<{ t: TicketView; ahead: number; resolve: (go: boolean) => void } | null>(null);
@@ -231,6 +255,27 @@ export function Board({ project, roles, state, onStart, onOpenSession }: {
   }, [tickets]);
   const open = openId ? tickets?.find((t) => t.id === openId) ?? null : null;
 
+  const runSuggest = async () => {
+    setSuggest({ stage: "running" });
+    try {
+      const all = tickets ?? [];
+      const finished = finishedChains(all, flowEdges(all));
+      const live = all.filter((t) => !finished.has(t.id));
+      const { prompt } = suggestPrompt(live, (id) => { const r = roles.find((x) => x.id === id); return r ? roleLabel(r) : "no worker yet"; });
+      const items = readSuggestions(await linkSuggest(project.id, project.account ?? null, prompt), live);
+      setSuggest(items.length === 0 ? { stage: "none" } : { stage: "ready", items, ticked: items.map((i) => `${i.from}>${i.to}`) });
+    } catch (e) { setSuggest(null); onFail(String(e)); }
+  };
+  const applySuggest = async () => {
+    if (suggest?.stage !== "ready") return;
+    const chosen = suggest.items.filter((i) => suggest.ticked.includes(`${i.from}>${i.to}`));
+    try {
+      for (const row of applyPlan(chosen, tickets ?? [])) await updateTicket(project.id, row.id, { hands_off_to: row.hands_off_to, note: `hands off to ${row.added.join(", ")}: suggested by Kona (Haiku), approved by the owner` });
+      setSuggest(null);
+    } catch (e) { onFail(String(e)); }
+    load();
+  };
+
   const drop = async (status: string, e: React.DragEvent) => {
     e.preventDefault(); setOver(null);
     const id = e.dataTransfer.getData("text/kona-ticket");
@@ -238,22 +283,24 @@ export function Board({ project, roles, state, onStart, onOpenSession }: {
     if (!t || t.status === status) return;
     if (status === "done" && !(await guardDone(t))) return;
     setTickets((cur) => cur?.map((x) => (x.id === id ? { ...x, status } : x)) ?? null); // show it at once; the file is the truth
-    try { await updateTicket(project.id, id, { status }); } catch (err) { setError(String(err)); }
+    try { await updateTicket(project.id, id, { status }); } catch (err) { onFail(String(err)); }
     load();
   };
 
   return (
     <main className="relative flex min-w-0 flex-1 flex-col">
       <div className="flex items-center justify-between gap-4 px-8 pt-7 pb-4">
-        <div className="flex flex-col gap-1">
-          <div className="flex items-center gap-3"><h1 className="m-0 text-[26px] leading-[34px] font-bold">Board</h1><Help title="Board"><p className="m-0">Tickets are plain files in the project's hidden .kona folder.</p></Help></div>
-          <span className="text-[13px] leading-5 text-text-tertiary">{project.name}</span>
+        <div className="flex items-center gap-3"><h1 className="m-0 text-[20px] leading-7 font-bold">{project.name}</h1><Help title="Board"><p className="m-0">Tickets are plain files in the project's hidden .kona folder.</p></Help></div>
+        <div className="flex items-center gap-3">
+          {view === "flow" && looseCount >= 3 && suggest === null && <Button variant="quiet" onClick={() => setSuggest({ stage: "ask" })}>Suggest links</Button>}
+          {view === "flow" && finishedCount > 0 && <Button variant="quiet" on={showFinished} aria-pressed={showFinished} title={`${finishedCount} ${finishedCount === 1 ? "ticket" : "tickets"} in chains where every ticket is done. Press to ${showFinished ? "hide" : "show"} them.`} onClick={() => setShowFinished((v) => !v)}>{showFinished ? "Done chains: shown" : "Done chains: hidden"}</Button>}
+          <Button onClick={() => setOpenId("")}>New ticket</Button>
         </div>
-        <Button onClick={() => setOpenId("")}>New ticket</Button>
       </div>
       {error && <div className="mx-8 mb-2 flex items-start gap-2.5 text-[13px] leading-5 text-state-left"><Glyph state="left" size={16} /> {error}</div>}
       {tickets === null && !error && <p className="m-0 px-8 text-text-tertiary">Reading the tickets…</p>}
-      {tickets !== null && (
+      {tickets !== null && view === "flow" && <FlowView tickets={tickets} roles={roles} showFinished={showFinished} suggested={suggest?.stage === "ready" ? suggest.items.filter((i) => suggest.ticked.includes(`${i.from}>${i.to}`)) : []} onOpen={(id) => setOpenId(id)} />}
+      {tickets !== null && view === "kanban" && (
         <div className="flex min-h-0 flex-1 gap-3 overflow-x-auto px-8 pb-6">
           {COLUMNS.map((c) => (
             <section key={c.id} aria-label={c.name}
@@ -271,6 +318,43 @@ export function Board({ project, roles, state, onStart, onOpenSession }: {
           ))}
         </div>
       )}
+      {suggest?.stage === "ask" && (
+        <Confirm title="Suggest links between tickets?" confirmLabel="Suggest links" onConfirm={() => void runSuggest()} onCancel={() => setSuggest(null)}>
+          <p className="m-0">Kona sends the titles and words of your tickets, with anything that looks like a secret hidden, to one cheap Haiku question. It uses a little of your plan.</p>
+          <p className="m-0">It only suggests. Nothing is saved until you tick the links you want and press Apply, and no handoff text is written.</p>
+        </Confirm>
+      )}
+      {suggest && suggest.stage !== "ask" && (
+        <aside aria-label="Suggested links" className="px-card px-shadow absolute right-6 bottom-6 z-40 flex max-h-[60%] w-[440px] max-w-[calc(100%-48px)] flex-col gap-3 p-3">
+          <div className="flex items-center justify-between gap-3"><h2 className="m-0 text-[16px] leading-6 font-bold">Suggested links</h2><Button variant="quiet" small onClick={() => setSuggest(null)}>Close</Button></div>
+          {suggest.stage === "running" && <p className="m-0 flex items-center gap-2 text-[14px] leading-5 text-text-secondary"><Glyph state="live" size={16} />Looking at your tickets…</p>}
+          {suggest.stage === "none" && <p className="m-0 text-[14px] leading-5 text-text-secondary">No clear link found between these tickets.</p>}
+          {suggest.stage === "ready" && (
+            <>
+              <ul className="m-0 flex min-h-0 list-none flex-col gap-2 overflow-y-auto p-0">
+                {suggest.items.map((i) => {
+                  const key = `${i.from}>${i.to}`, on = suggest.ticked.includes(key), a = tickets?.find((t) => t.id === i.from), b = tickets?.find((t) => t.id === i.to);
+                  return (
+                    <li key={key}>
+                      <label className="flex cursor-pointer items-start gap-3 border border-line-subtle bg-surface-1 px-3 py-2">
+                        <input type="checkbox" checked={on} onChange={() => setSuggest({ ...suggest, ticked: on ? suggest.ticked.filter((k) => k !== key) : [...suggest.ticked, key] })} className="mt-1 h-4 w-4 accent-[var(--color-accent)]" />
+                        <span className="flex min-w-0 flex-col gap-0.5 text-[13px] leading-5">
+                          <span className="font-bold">{i.from} {a?.title} <span className="font-normal text-text-tertiary">hands off to</span> {i.to} {b?.title}</span>
+                          {i.reason && <span className="text-text-secondary">{i.reason}</span>}
+                        </span>
+                      </label>
+                    </li>
+                  );
+                })}
+              </ul>
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-[13px] leading-5 text-text-tertiary">{suggest.ticked.length} of {suggest.items.length} ticked. The dashed arrows show them.</span>
+                <Button onClick={() => void applySuggest()} disabled={suggest.ticked.length === 0}>Apply</Button>
+              </div>
+            </>
+          )}
+        </aside>
+      )}
       {unmerged && (
         <Confirm title="Move to Done without merging?" confirmLabel="Move to Done" onConfirm={() => { unmerged.resolve(true); setUnmerged(null); }} onCancel={() => { unmerged.resolve(false); setUnmerged(null); }}>
           <p className="m-0">{unmerged.t.id} has {unmerged.ahead} {unmerged.ahead === 1 ? "commit" : "commits"} on its own branch that your main branch does not have. Done normally means merged.</p>
@@ -278,7 +362,7 @@ export function Board({ project, roles, state, onStart, onOpenSession }: {
         </Confirm>
       )}
       {openId !== null && (openId === "" || open) && (
-        <Drawer key={openId} project={project} roles={roles} ticket={open} state={state} onClose={() => setOpenId(null)}
+        <Drawer key={openId} onFail={onFail} project={project} roles={roles} others={(tickets ?? []).filter((x) => x.id !== openId)} ticket={open} state={state} onClose={() => setOpenId(null)}
           guardDone={guardDone} onSaved={(id) => { setOpenId(id); load(); }} onRemoved={() => { setOpenId(null); load(); }} onStart={onStart} onOpenSession={onOpenSession} />
       )}
     </main>

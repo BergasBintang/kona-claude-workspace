@@ -23,6 +23,7 @@ import { RUG_PAIRS, STYLES } from "../office/engine/styles";
 import { FACE_N, type Obj, type OfficeMap } from "../office/engine/types";
 import { FRAME_NAMES, CAT_W, CAT_H, catRow } from "./ui";
 import { PLACES } from "../lib/places";
+import { useErrorToast } from "../lib/toast";
 
 type Tool = "select" | "floor" | "wall" | "decor" | "doorway" | "furniture" | "erase";
 const TOOLS: { id: Tool; label: string; hint: string }[] = [
@@ -73,6 +74,7 @@ export function OfficeEditor({ names, map, hasOwn, broken, guard, onSave, onRese
   const [asks, setAsks] = useState<"close" | "reset" | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  useErrorToast(error);
   const goAfter = useRef<(() => void) | null>(null);
   const plan = useRef<HTMLCanvasElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -430,7 +432,6 @@ export function OfficeEditor({ names, map, hasOwn, broken, guard, onSave, onRese
         </div>
         <div className="max-h-40 min-h-12 w-[38%] min-w-[300px] max-w-[560px] shrink-0 overflow-y-auto border-l border-line-subtle px-4 py-3" aria-label="Warnings">
           {broken && <div className="mb-2 flex items-start gap-2 text-[13px] leading-5 text-state-left"><Glyph state="left" size={16} /> The map saved in this project could not be read ({broken}), so the standard office is shown. Saving replaces that file.</div>}
-          {error && <div className="mb-2 flex items-start gap-2 text-[13px] leading-5 text-state-left"><Glyph state="left" size={16} /> {error}</div>}
           {blockers.length > 0 && (
             <><div className="mb-1 text-[13px] font-bold text-state-left">Cannot save yet: {blockers.length} thing{blockers.length === 1 ? "" : "s"} that nothing could open</div>
               <ul className="mb-2 flex list-none flex-col gap-1 p-0 text-[13px] leading-5 text-text-secondary">{blockers.map((w, n) => <li key={n} className="flex items-start gap-2"><Glyph state="left" size={14} />{w}</li>)}</ul></>
