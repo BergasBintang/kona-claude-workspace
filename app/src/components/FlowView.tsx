@@ -1,17 +1,22 @@
 // The Flow page of the Board: one row for each worker, and the tickets of that worker left to right in the order work is handed on, with an arrow wherever one ticket hands off to another
 // (or a workflow step waits for another). A ticket with no worker yet is in the last row. It is drawn from the tickets' own links, so it is always what the files say. A box opens the ticket.
-import { useMemo } from "react";
+// A box has the four states of a step on the Journey page: at rest, pointed at (its lines light up: teal comes in, brown goes out), focused by a click (the lines stay lit and everything
+// not joined to it nearly vanishes), and open (a second click opens the ticket; the box stays focused behind it). A click on empty space or Esc lets go of the focus.
+import { useEffect, useMemo, useRef, useState } from "react";
 import { roleLabel, type Role, type TicketView } from "../lib/api";
-import { finishedChains, flowChains, flowEdges, flowLevels } from "../lib/flow";
+import { finishedChains, flowChains, flowEdges, flowLevels, waitingFor } from "../lib/flow";
+import { usePageActive } from "../lib/pageactive";
 import { Glyph, RoleMark, type GlyphState } from "./ui";
+import { WAY_COLOUR, WAY_WORD, type Way } from "./brain/JourneyArt";
 
-const W = 250, H = 92, GX = 90, GY = 16, LANE_PAD = 14, LABEL = 222, TOP = 40, CHAIN_GAP = 70;
+export const FLOW_MIN_ZOOM = 0.1, FLOW_MAX_ZOOM = 2;
+const W = 250, H = 112, GX = 90, GY = 16, LANE_PAD = 14, LABEL = 222, TOP = 40, CHAIN_GAP = 70;
 const STATE: Record<string, { glyph: GlyphState; word: string }> = {
   backlog: { glyph: "idle", word: "Backlog" }, ready: { glyph: "idle", word: "Ready" }, "in-progress": { glyph: "live", word: "In progress" }, review: { glyph: "waiting", word: "Review" }, done: { glyph: "done", word: "Done" },
 };
 const NOBODY = "";
 
-export function FlowView({ tickets: every, roles, showFinished, suggested = [], onOpen }: { tickets: TicketView[]; roles: Role[]; /** links the owner is looking at but has not applied: drawn dashed, and they place the chains as if they were made */ suggested?: { from: string; to: string }[]; /** chains whose tickets are all done are shown too (the button for it is in the Board's top right) */ showFinished: boolean; onOpen: (id: string) => void }) {
+export function FlowView({ tickets: every, roles, showFinished, suggested = [], zoom, onFit, dialogOpen, onOpen }: { tickets: TicketView[]; roles: Role[]; /** the size the owner picked (1 is the readable size), or null for the readable size */ zoom: number | null; /** says the size at which the whole flow fits the window, so the Board's zoom buttons know when they are at it */ onFit: (fit: number) => void; /** a ticket is open in its dialog: Esc belongs to the dialog */ dialogOpen: boolean; /** links the owner is looking at but has not applied: drawn dashed, and they place the chains as if they were made */ suggested?: { from: string; to: string }[]; /** chains whose tickets are all done are shown too (the button for it is in the Board's top right) */ showFinished: boolean; onOpen: (id: string) => void }) {
   // a chain whose tickets are all done is put away; a done ticket in a chain that is still going stays, faded
   const finished = useMemo(() => finishedChains(every, flowEdges(every)), [every]);
   const tickets = useMemo(() => (showFinished ? every : every.filter((t) => !finished.has(t.id))), [every, finished, showFinished]);
@@ -54,15 +59,57 @@ export function FlowView({ tickets: every, roles, showFinished, suggested = [], 
     return { edges, dashed, at, lanes, blocks, width: cx - CHAIN_GAP + 24, height: y + 8 };
   }, [tickets, roles, suggested]);
 
+  const pageActive = usePageActive();
+  const [picked, setPicked] = useState<string | null>(null); // the focused ticket: its lines stay lit while the pointer moves
+  const [hover, setHover] = useState<string | null>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const read = () => setSize({ w: el.clientWidth, h: el.clientHeight });
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    read();
+    return () => ro.disconnect();
+  }, [tickets.length === 0]);
+  // the size at which all of the flow is in the window (never bigger than the readable size)
+  const fit = size.w > 0 ? Math.max(FLOW_MIN_ZOOM, Math.min(1, (size.w - 40) / lay.width, (size.h - 24) / lay.height)) : 1;
+  useEffect(() => { onFit(fit); }, [fit, onFit]);
+  const scale = zoom ?? 1;
+  // at the size that fits, the flow starts at the top left, so nothing is hidden behind the frozen column
+  useEffect(() => { if (scale <= fit + 0.005) scroller.current?.scrollTo({ left: 0, top: 0 }); }, [scale, fit]);
+  const pin = picked !== null && lay.at[picked] ? picked : null;
+  const active = pin ?? hover;
+  const near = useMemo(() => {
+    const n = new Set<string>();
+    if (pin) { n.add(pin); for (const e of lay.edges) { if (e.from === pin) n.add(e.to); else if (e.to === pin) n.add(e.from); } }
+    return n;
+  }, [pin, lay.edges]);
+  // Esc lets go of the focus; while a ticket is open Esc belongs to its dialog
+  useEffect(() => {
+    if (pin === null || dialogOpen || !pageActive) return;
+    const f = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || document.querySelector('[role="listbox"], [role="menu"], [role="dialog"]')) return;
+      e.preventDefault();
+      setPicked(null);
+    };
+    addEventListener("keydown", f, true);
+    return () => removeEventListener("keydown", f, true);
+  }, [pin, dialogOpen, pageActive]);
+  const press = (id: string) => { if (pin === id) onOpen(id); else setPicked(id); };
+
   const box = (t: TicketView) => {
     const st = STATE[t.status] ?? STATE.backlog;
     const gives = t.hands_off_to.length > 0;
     const written = t.handoff.trim() !== "";
+    const waits = waitingFor(every, t); // the tickets before it that are not in Review or Done yet: it does not start until they are
     return (
       <>
-        <span className="flex items-center justify-between gap-2"><span className="font-mono text-[12px] text-text-tertiary">{t.id}</span><span className="flex items-center gap-1.5 text-[12px] leading-4 font-bold"><Glyph state={st.glyph} size={14} />{st.word}</span></span>
+        <span className="flex h-4 items-center justify-between gap-2"><span className="font-mono text-[12px] text-text-tertiary">{t.id}</span><span className="flex items-center gap-1.5 text-[12px] leading-4 font-bold"><Glyph state={st.glyph} size={14} />{st.word}</span></span>
         <span className="line-clamp-2 text-[14px] leading-5 font-bold">{t.title}</span>
-        <span className="flex items-center justify-end text-[12px] leading-4">
+        <span className="mt-auto flex h-4 items-center justify-between gap-2 text-[12px] leading-4">
+          {waits.length > 0 ? <span className="flex min-w-0 items-center gap-1.5 font-bold text-text-secondary" title={`It starts when ${waits.map((w) => w.id).join(", ")} ${waits.length === 1 ? "is" : "are"} in Review or Done`}><Glyph state="idle" size={12} /><span className="truncate">{waits.length === 1 ? `After ${waits[0].id}` : `After ${waits.length} tickets`}</span></span> : <span />}
           {gives && <span className={`flex shrink-0 items-center gap-1 font-bold ${written ? "text-text-secondary" : "text-state-left"}`}><Glyph state={written ? "done" : "left"} size={12} />{written ? "Handoff written" : "No handoff yet"}</span>}
         </span>
       </>
@@ -73,8 +120,8 @@ export function FlowView({ tickets: every, roles, showFinished, suggested = [], 
   if (tickets.length === 0) return <div className="flex min-h-0 flex-1 flex-col"><p className="m-0 px-8 text-text-tertiary">{every.length === 0 ? "No tickets yet." : "Every chain is finished."}</p></div>;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-    <div className="flex min-h-0 flex-1 overflow-auto pr-8 pb-6"> {/* no padding on the left: the frozen column is the left edge of the scroll area, so nothing shows beside it */}
-      <div className="relative shrink-0" style={{ width: lay.width, height: lay.height }}>
+    <div ref={scroller} onClick={(e) => { if (!(e.target as Element).closest("[data-ticket]")) setPicked(null); }} className="flex min-h-0 flex-1 overflow-auto pr-8 pb-6"> {/* no padding on the left: the frozen column is the left edge of the scroll area, so nothing shows beside it */}
+      <div className="relative shrink-0" style={{ width: lay.width, height: lay.height, zoom: scale }}>
         {lay.lanes.map((l, i) => {
           const role = roles.find((r) => r.id === l.id);
           return (
@@ -97,20 +144,36 @@ export function FlowView({ tickets: every, roles, showFinished, suggested = [], 
         </div>
         {lay.blocks.map((b, i) => i > 0 && <span key={i} className="pointer-events-none absolute border-l border-dashed border-line-strong" style={{ left: b.x - CHAIN_GAP / 2, top: TOP + 8, bottom: 8 }} aria-hidden="true" />)}
         <svg width={lay.width} height={lay.height} className="pointer-events-none absolute inset-0 text-text-tertiary" aria-hidden="true">
-          <defs><marker id="flow-arrow-s" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="var(--color-accent)" /></marker><marker id="flow-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="currentColor" /></marker></defs>
+          <defs>{(["in", "out"] as const).map((w) => <marker key={w} id={`flow-arrow-${w}`} viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill={WAY_COLOUR[w]} /></marker>)}<marker id="flow-arrow-s" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="var(--color-accent)" /></marker><marker id="flow-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="currentColor" /></marker></defs>
           {lay.edges.map((e) => {
             const a = lay.at[e.from], b = lay.at[e.to];
             if (!a || !b) return null;
             const x1 = a.x + W, y1 = a.y + H / 2, x2 = b.x, y2 = b.y + H / 2, mid = Math.max(30, (x2 - x1) / 2);
             const sug = lay.dashed.has(`${e.from}>${e.to}`);
-            return <path key={`${e.from}>${e.to}`} d={`M${x1} ${y1} C${x1 + mid} ${y1}, ${x2 - mid} ${y2}, ${x2 - 2} ${y2}`} fill="none" stroke={sug ? "var(--color-accent)" : "currentColor"} strokeWidth="1.5" strokeDasharray={sug ? "7 5" : undefined} markerEnd={sug ? "url(#flow-arrow-s)" : "url(#flow-arrow)"} />;
+            // a line of the ticket being looked at is teal when it comes in and brown when it goes out, the same two colours as the Journey page
+            const touches = active !== null && (e.from === active || e.to === active);
+            const way: Way | null = touches ? (e.from === active ? "out" : "in") : null;
+            return <path key={`${e.from}>${e.to}`} d={`M${x1} ${y1} C${x1 + mid} ${y1}, ${x2 - mid} ${y2}, ${x2 - 2} ${y2}`} fill="none" stroke={way ? WAY_COLOUR[way] : sug ? "var(--color-accent)" : "currentColor"} strokeWidth={way ? 2.25 : 1.5} strokeDasharray={sug ? "7 5" : undefined} opacity={pin !== null && !touches ? 0.06 : active !== null && !touches ? 0.25 : 1} markerEnd={way ? `url(#flow-arrow-${way})` : sug ? "url(#flow-arrow-s)" : "url(#flow-arrow)"} />;
           })}
         </svg>
-        {tickets.map((t) => (
-          <button key={t.id} type="button" aria-label={`${t.id} ${t.title}`} onClick={() => onOpen(t.id)} style={{ ...font, left: lay.at[t.id].x, top: lay.at[t.id].y, width: W, height: H }}
-            className={`absolute flex flex-col justify-between border border-line-subtle bg-surface-1 px-3 py-2 text-left hover:bg-surface-2 ${t.status === "done" ? "opacity-55" : ""}`}>{box(t)}</button>
-        ))}
+        {tickets.map((t) => {
+          const on = active === t.id, focused = pin === t.id, open = focused && dialogOpen, veil = pin !== null && !near.has(t.id);
+          // at rest, pointed at, focused, open: the border and the fill say which, without moving the box
+          const look = open ? "border-accent bg-surface-3 shadow-[inset_0_0_0_2px_var(--color-accent)]" : focused ? "border-accent bg-surface-3 shadow-[inset_0_0_0_1px_var(--color-accent)]" : on ? "border-line-strong bg-surface-2 shadow-[inset_0_0_0_1px_var(--color-line-strong)]" : "border-line-subtle bg-surface-1";
+          return (
+            <button key={t.id} type="button" data-ticket={t.id} data-state={open ? "open" : focused ? "focus" : on ? "hover" : "rest"} aria-label={`${t.id} ${t.title}`} aria-pressed={focused}
+              onClick={() => press(t.id)} onPointerEnter={() => setHover(t.id)} onPointerLeave={() => setHover(null)} onFocus={() => setHover(t.id)} onBlur={() => setHover(null)}
+              style={{ ...font, left: lay.at[t.id].x, top: lay.at[t.id].y, width: W, height: H, opacity: veil ? (hover === t.id ? 0.4 : 0.07) : t.status === "done" ? 0.55 : 1 }}
+              className={`absolute flex cursor-pointer flex-col gap-2 border px-3 py-2.5 text-left ${look}`}>{box(t)}</button>
+          );
+        })}
       </div>
+    </div>
+    {/* the key of the two colours: always there so the page does not jump, filled only while a ticket is looked at */}
+    <div className={`flex h-9 shrink-0 items-center gap-5 px-8 text-[13px] leading-5 text-text-secondary ${active === null ? "invisible" : ""}`} aria-hidden={active === null}>
+      {(["in", "out"] as const).map((w) => (
+        <span key={w} className="flex items-center gap-2"><svg width="26" height="10" aria-hidden="true"><line x1="1" y1="5" x2="18" y2="5" stroke={WAY_COLOUR[w]} strokeWidth="2.25" /><path d="M16 1L25 5L16 9z" fill={WAY_COLOUR[w]} /></svg>{WAY_WORD[w]}</span>
+      ))}
     </div>
     </div>
   );

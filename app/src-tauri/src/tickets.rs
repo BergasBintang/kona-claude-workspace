@@ -420,6 +420,78 @@ pub fn incoming(dir: &Path, id: &str) -> Vec<Ticket> {
     list(dir).into_iter().filter(|t| t.hands_off_to.iter().any(|x| x == id) && !t.handoff.trim().is_empty()).collect()
 }
 
+/// The tickets a ticket still waits for before it may start (decision 115). A ticket that hands off to this one must be in Review or Done: it cannot reach Review without its handoff,
+/// so this also means the notes for this ticket exist. A ticket this one waits for in a workflow (`blocked_by`) must be Done, as `release_waiting` already requires. A link to a ticket that is gone waits for nothing.
+pub fn waiting_for(all: &[Ticket], t: &Ticket) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for p in all {
+        if p.id == t.id { continue; }
+        let gives = p.hands_off_to.iter().any(|x| x == &t.id) && p.status != "review" && p.status != "done";
+        let holds = t.blocked_by.iter().any(|x| x == &p.id) && p.status != "done";
+        if (gives || holds) && !out.iter().any(|(id, _)| id == &p.id) { out.push((p.id.clone(), p.status.clone())); }
+    }
+    out.sort();
+    out
+}
+
+/// The sentence that says why a ticket cannot start yet, or None when it can. Only a ticket in Backlog or Ready is held: one already in progress, in review or done is not started again.
+pub fn why_not_yet(dir: &Path, id: &str) -> Option<String> {
+    let all = list(dir);
+    let t = all.iter().find(|t| t.id == id)?;
+    if t.status != "backlog" && t.status != "ready" { return None; }
+    let w = waiting_for(&all, t);
+    if w.is_empty() { return None; }
+    let names = w.iter().map(|(i, s)| format!("{i} ({s})")).collect::<Vec<_>>().join(", ");
+    Some(format!("{id} cannot start yet: it waits for {names}. A ticket starts when the tickets before it are in Review or Done, so their handoff notes are written."))
+}
+
+/// A chain of the Board's Flow page: the tickets joined by arrows (hands off to, or waits for), in either direction. Its name is what the Flow page shows over it:
+/// the workflow or the title of its first ticket (the lowest-numbered one that nothing hands off to). Same rule as `flowChains` in `src/lib/flow.ts`.
+pub struct Chain { pub name: String, pub ids: Vec<String>, pub finished: bool }
+
+/// The chains of these tickets, the ones with work going first, then by lowest ticket number. A ticket with no arrow at all is in no chain. The ids of a chain are in the order work is handed on.
+pub fn chains(all: &[Ticket]) -> Vec<Chain> {
+    use std::collections::{BTreeMap, HashMap, HashSet};
+    let have: HashSet<&str> = all.iter().map(|t| t.id.as_str()).collect();
+    let mut edges: Vec<(&str, &str)> = Vec::new();
+    for t in all {
+        for to in &t.hands_off_to { if to != &t.id && have.contains(to.as_str()) && !edges.contains(&(t.id.as_str(), to.as_str())) { edges.push((t.id.as_str(), to.as_str())); } }
+        for from in &t.blocked_by { if from != &t.id && have.contains(from.as_str()) && !edges.contains(&(from.as_str(), t.id.as_str())) { edges.push((from.as_str(), t.id.as_str())); } }
+    }
+    let mut near: HashMap<&str, Vec<&str>> = HashMap::new();
+    for (a, b) in &edges { near.entry(a).or_default().push(b); near.entry(b).or_default().push(a); }
+    let by_id: BTreeMap<&str, &Ticket> = all.iter().map(|t| (t.id.as_str(), t)).collect();
+    // each ticket's column: one more than the furthest column of anything that hands off to it (a loop cannot hang it)
+    fn level<'a>(id: &'a str, edges: &[(&'a str, &'a str)], memo: &mut HashMap<&'a str, usize>, path: &mut HashSet<&'a str>) -> usize {
+        if let Some(v) = memo.get(id) { return *v; }
+        if !path.insert(id) { return 0; }
+        let v = edges.iter().filter(|e| e.1 == id).map(|e| level(e.0, edges, memo, path) + 1).max().unwrap_or(0);
+        path.remove(id);
+        memo.insert(id, v);
+        v
+    }
+    let mut memo: HashMap<&str, usize> = HashMap::new();
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut out: Vec<Chain> = Vec::new();
+    for (&id, _) in &by_id {
+        if seen.contains(id) || !near.contains_key(id) { continue; }
+        let mut ids: Vec<&str> = Vec::new();
+        let mut todo = vec![id];
+        seen.insert(id);
+        while let Some(x) = todo.pop() { ids.push(x); for n in near.get(x).into_iter().flatten() { if seen.insert(n) { todo.push(n); } } }
+        ids.sort();
+        let start = ids.iter().find(|i| !edges.iter().any(|e| e.1 == **i)).copied().unwrap_or(ids[0]);
+        let first = by_id[start];
+        let name = if first.workflow.trim().is_empty() { first.title.clone() } else { first.workflow.clone() };
+        let finished = ids.iter().all(|i| by_id[i].status == "done");
+        let mut ordered = ids.clone();
+        ordered.sort_by_key(|i| (level(i, &edges, &mut memo, &mut HashSet::new()), *i));
+        out.push(Chain { name, ids: ordered.into_iter().map(str::to_string).collect(), finished });
+    }
+    out.sort_by(|a, b| a.finished.cmp(&b.finished).then(a.ids.iter().min().cmp(&b.ids.iter().min())));
+    out
+}
+
 /// A handoff is enough to pass on when it says something: more than a few words (Kona cannot judge it better than that; the owner reads it in Review).
 pub fn handoff_enough(h: &str) -> bool {
     h.split_whitespace().count() >= 8

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { finishedChains, flowChains, flowEdges, flowLevels } from "./flow.ts";
+import { finishedChains, flowChains, flowEdges, flowLevels, waitingFor } from "./flow.ts";
 
 const t = (id: string, hands_off_to: string[] = [], blocked_by: string[] = []) => ({ id, hands_off_to, blocked_by });
 
@@ -38,4 +38,13 @@ test("each chain is its own block: going before finished, older before newer, an
   const two = flowChains([tk("T-0001", "ready", ["T-0003"]), tk("T-0002", "ready", ["T-0003"]), tk("T-0003", "ready")], flowEdges([tk("T-0001", "ready", ["T-0003"]), tk("T-0002", "ready", ["T-0003"]), tk("T-0003", "ready")]));
   assert.equal(two.length, 1);
   assert.equal(two[0].start, "T-0001", "a chain with two first tickets is named by the lowest one");
+});
+
+test("a ticket waits for the tickets that hand off to it until they are in Review or Done, and a workflow step waits for Done", () => {
+  const s = (id: string, status: string, hands_off_to: string[] = [], blocked_by: string[] = []) => ({ id, status, hands_off_to, blocked_by });
+  const all = [s("T-0001", "in-progress", ["T-0002"]), s("T-0002", "ready"), s("T-0003", "review", ["T-0004"]), s("T-0004", "backlog"), s("T-0005", "review"), s("T-0006", "ready", [], ["T-0005"])];
+  assert.deepEqual(waitingFor(all, all[1]), [{ id: "T-0001", status: "in-progress" }], "a ticket still being worked on holds the next one");
+  assert.deepEqual(waitingFor(all, all[3]), [], "in Review, its handoff is written, so the next may start");
+  assert.deepEqual(waitingFor(all, all[5]), [{ id: "T-0005", status: "review" }], "a workflow step needs the one before it Done, not only in Review");
+  assert.deepEqual(waitingFor(all, { ...all[1], status: "in-progress" }), [], "a ticket already started is not held again");
 });

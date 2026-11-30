@@ -5,9 +5,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createTicket, linkSuggest, listTickets, removeTicket, roleLabel, updateTicket, worktreeStatus, type Project, type Role, type TicketView, type WorktreeStatus } from "../lib/api";
 import { dollars, type State } from "../lib/sessions";
 import { Button, Glyph, RoleMark } from "./ui";
+import { IconButton } from "./Icon";
 import { MultiSelect, Select } from "./pick";
-import { FlowView } from "./FlowView";
-import { finishedChains, flowChains, flowEdges } from "../lib/flow";
+import { FlowView, FLOW_MAX_ZOOM, FLOW_MIN_ZOOM } from "./FlowView";
+import { finishedChains, flowChains, flowEdges, waitingFor } from "../lib/flow";
 import { useErrorToast } from "../lib/toast";
 import { applyPlan, readSuggestions, suggestPrompt, type Suggestion } from "../lib/linksuggest";
 import { Confirm } from "./Confirm";
@@ -52,7 +53,7 @@ function Card({ t, role, live, active, waits, onOpen }: { t: TicketView; role?: 
         )}
       </span>
       <span className="line-clamp-3 text-[15px] leading-5 font-bold">{t.title}</span>
-      {waits.length > 0 && <span className="flex items-center gap-1.5 text-[12px] leading-4 font-bold text-text-secondary" title="A step of a workflow that comes after these tickets"><Glyph state="idle" size={14} />Waits for {waits.join(", ")}</span>}
+      {waits.length > 0 && <span className="flex items-center gap-1.5 text-[12px] leading-4 font-bold text-text-secondary" title="It starts when these tickets are in Review or Done"><Glyph state="idle" size={14} />Waits for {waits.join(", ")}</span>}
       {t.branch && <span className="truncate font-mono text-[12px] leading-4 text-text-tertiary" title={t.branch}>{t.branch}</span>}
       {t.next && <span className="line-clamp-2 text-[13px] leading-[18px] text-text-secondary">Next: {t.next}</span>}
       <span className="flex items-center justify-between gap-2 text-[13px] leading-5 text-text-tertiary">
@@ -71,7 +72,7 @@ const idsOf = (s: string) => s.split(",").map((x) => x.trim()).filter(Boolean);
 
 function Drawer({ project, roles, others, ticket, state, onFail, guardDone, onClose, onSaved, onRemoved, onStart, onOpenSession }: {
   project: Project; roles: Role[]; /** every ticket except this one, to choose where it hands off to */ others: TicketView[]; ticket: TicketView | null; state: State; guardDone: (t: TicketView) => Promise<boolean>; onClose: () => void;
-  onFail: (text: string) => void; /** a failure is told in the toast at the bottom right, not at the bottom of the dialog where it has to be scrolled to */ onSaved: (id: string) => void; onRemoved: () => void; onStart: (t: TicketView) => Promise<void>; onOpenSession: (id: string) => void;
+  onFail: (text: string) => void; /** a failure is told in the toast at the bottom right, not at the bottom of the dialog where it has to be scrolled to */ onSaved: (id: string) => void; onRemoved: () => void; onStart: (t: TicketView, anyway?: boolean) => Promise<void>; onOpenSession: (id: string) => void;
 }) {
   const fresh = ticket === null;
   const [draft, setDraft] = useState<Draft>(draftOf(ticket));
@@ -115,11 +116,14 @@ function Drawer({ project, roles, others, ticket, state, onFail, guardDone, onCl
     if (!confirm) { setConfirm(true); return; }
     try { await removeTicket(project.id, ticket!.id); onRemoved(); } catch (e) { setError(String(e)); }
   };
-  const start = async () => { setBusy(true); setError(null); try { await onStart(ticket!); } catch (e) { onFail(`Could not start the session. ${String(e)}`); } finally { setBusy(false); } };
+  const start = async (anyway = false) => { setBusy(true); setError(null); try { await onStart(ticket!, anyway); } catch (e) { onFail(`Could not start the session. ${String(e)}`); } finally { setBusy(false); } };
 
   const role = roles.find((r) => r.id === draft.role);
-  const canStart = !fresh && !dirty && draft.role !== "" && ticket!.status !== "done";
-  const why = fresh ? "" : dirty ? "Save your changes first." : draft.role === "" ? "Choose a role first." : ticket!.status === "done" ? "This ticket is done." : "";
+  // the tickets before this one that are not finished: it does not start until they are in Review or Done, unless the owner says so
+  const waiting = fresh ? [] : waitingFor([...others, ticket!], ticket!);
+  const ready = !fresh && !dirty && draft.role !== "" && ticket!.status !== "done";
+  const canStart = ready && waiting.length === 0;
+  const why = fresh ? "" : dirty ? "Save your changes first." : draft.role === "" ? "Choose a role first." : ticket!.status === "done" ? "This ticket is done." : waiting.length > 0 ? `Waiting for ${waiting.map((w) => `${w.id} (${COLUMNS.find((c) => c.id === w.status)?.name ?? w.status})`).join(", ")}. Starts when in Review or Done.` : "";
 
   return (
     // a dialog over the board, so the columns keep their whole width. It closes with Close or Esc, never with a click outside (a stray click must not throw away what was typed)
@@ -207,9 +211,12 @@ function Drawer({ project, roles, others, ticket, state, onFail, guardDone, onCl
       </div>
       <div className="flex flex-col gap-3 border-t border-line-subtle px-3 pt-4 pb-1">
         {!fresh && (
-          <div className="flex items-center justify-between gap-3">
-            <Button onClick={start} disabled={!canStart || busy}>{role ? `Start session as ${roleLabel(role)}` : "Start session"}</Button>
-            <span className="text-right text-[13px] leading-5 text-text-tertiary">{why}</span>
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+            <div className="flex flex-wrap items-center gap-3">
+              <Button onClick={() => void start()} disabled={!canStart || busy}>{role ? `Start session as ${roleLabel(role)}` : "Start session"}</Button>
+              {ready && waiting.length > 0 && <Button variant="quiet" small onClick={() => void start(true)} disabled={busy} title="Start now, without the handoff notes of the tickets before it">Start anyway</Button>}
+            </div>
+            <span className="min-w-0 flex-1 text-right text-[13px] leading-5 text-text-tertiary">{why}</span>
           </div>
         )}
         <div className="flex items-center justify-between gap-3">
@@ -223,10 +230,14 @@ function Drawer({ project, roles, others, ticket, state, onFail, guardDone, onCl
 }
 
 export function Board({ project, roles, state, view, onFail, onStart, onOpenSession }: {
-  project: Project; roles: Role[]; state: State; view: BoardView; onFail: (text: string) => void; onStart: (t: TicketView) => Promise<void>; onOpenSession: (id: string) => void;
+  project: Project; roles: Role[]; state: State; view: BoardView; onFail: (text: string) => void; onStart: (t: TicketView, anyway?: boolean) => Promise<void>; onOpenSession: (id: string) => void;
 }) {
   const [tickets, setTickets] = useState<TicketView[] | null>(null);
   const [openId, setOpenId] = useState<string | null>(null); // "" is a new ticket
+  const [flowZoom, setFlowZoom] = useState<number | null>(null); // the Flow page's size; null is the readable size
+  const [flowFit, setFlowFit] = useState(1); // the size at which all of the Flow page is in the window, said by the page
+  const flowScale = flowZoom ?? 1;
+  const flowAtAll = Math.abs(flowScale - flowFit) < 0.005;
   const [showFinished, setShowFinished] = useState(false); // the Flow page puts away the chains whose tickets are all done, unless this is on
   // suggested links (decision 112): asked on request, shown dashed on the Flow page, and made only when the owner ticks them and presses Apply
   type Suggest = { stage: "ask" } | { stage: "running" } | { stage: "none" } | { stage: "ready"; items: Suggestion[]; ticked: string[] };
@@ -289,17 +300,25 @@ export function Board({ project, roles, state, view, onFail, onStart, onOpenSess
 
   return (
     <main className="relative flex min-w-0 flex-1 flex-col">
-      <div className="flex items-center justify-between gap-4 px-8 pt-7 pb-4">
-        <div className="flex items-center gap-3"><h1 className="m-0 text-[20px] leading-7 font-bold">{project.name}</h1><Help title="Board"><p className="m-0">Tickets are plain files in the project's hidden .kona folder.</p></Help></div>
-        <div className="flex items-center gap-3">
+      {/* it wraps, so in a half or a quarter of the screen the buttons drop under the name and stay whole */}
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 px-8 pt-7 pb-4">
+        <div className="flex min-w-0 items-center gap-3"><h1 className="m-0 truncate text-[20px] leading-7 font-bold">{project.name}</h1><Help title="Board"><p className="m-0">Tickets are plain files in the project's hidden .kona folder.</p></Help></div>
+        <div className="flex flex-wrap items-center gap-3">
           {view === "flow" && looseCount >= 3 && suggest === null && <Button variant="quiet" onClick={() => setSuggest({ stage: "ask" })}>Suggest links</Button>}
           {view === "flow" && finishedCount > 0 && <Button variant="quiet" on={showFinished} aria-pressed={showFinished} title={`${finishedCount} ${finishedCount === 1 ? "ticket" : "tickets"} in chains where every ticket is done. Press to ${showFinished ? "hide" : "show"} them.`} onClick={() => setShowFinished((v) => !v)}>{showFinished ? "Done chains: shown" : "Done chains: hidden"}</Button>}
+          {view === "flow" && (tickets?.length ?? 0) > 0 && (
+            <div role="group" aria-label="Zoom" className="flex items-center gap-1.5">
+              <IconButton icon="zoomOut" label="Zoom out" disabled={flowScale <= FLOW_MIN_ZOOM + 0.005} onClick={() => setFlowZoom(Math.max(FLOW_MIN_ZOOM, flowScale / 1.25))} />
+              <IconButton icon="zoomIn" label="Zoom in" disabled={flowScale >= FLOW_MAX_ZOOM - 0.005} onClick={() => setFlowZoom(Math.min(FLOW_MAX_ZOOM, flowScale * 1.25))} />
+              <IconButton icon="centre" label={flowAtAll && flowFit < 0.995 ? "Back to a readable size" : "Fit all of the flow in the window"} disabled={flowFit >= 0.995 && flowAtAll} onClick={() => setFlowZoom(flowAtAll ? null : flowFit)} />
+            </div>
+          )}
           <Button onClick={() => setOpenId("")}>New ticket</Button>
         </div>
       </div>
       {error && <div className="mx-8 mb-2 flex items-start gap-2.5 text-[13px] leading-5 text-state-left"><Glyph state="left" size={16} /> {error}</div>}
       {tickets === null && !error && <p className="m-0 px-8 text-text-tertiary">Reading the tickets…</p>}
-      {tickets !== null && view === "flow" && <FlowView tickets={tickets} roles={roles} showFinished={showFinished} suggested={suggest?.stage === "ready" ? suggest.items.filter((i) => suggest.ticked.includes(`${i.from}>${i.to}`)) : []} onOpen={(id) => setOpenId(id)} />}
+      {tickets !== null && view === "flow" && <FlowView tickets={tickets} roles={roles} showFinished={showFinished} zoom={flowZoom} onFit={setFlowFit} dialogOpen={openId !== null} suggested={suggest?.stage === "ready" ? suggest.items.filter((i) => suggest.ticked.includes(`${i.from}>${i.to}`)) : []} onOpen={(id) => setOpenId(id)} />}
       {tickets !== null && view === "kanban" && (
         <div className="flex min-h-0 flex-1 gap-3 overflow-x-auto px-8 pb-6">
           {COLUMNS.map((c) => (
@@ -311,7 +330,7 @@ export function Board({ project, roles, state, view, onFail, onStart, onOpenSess
                 <span className="font-mono text-[13px] text-text-tertiary">{byColumn[c.id].length}</span>
               </div>
               <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto">
-                {byColumn[c.id].map((t) => <Card key={t.id} t={t} role={roles.find((r) => r.id === t.role)} live={liveState(t, state)} active={openId === t.id} waits={t.status === "done" ? [] : t.blocked_by.filter((b) => (tickets ?? []).some((x) => x.id === b && x.status !== "done"))} onOpen={() => setOpenId(t.id)} />)}
+                {byColumn[c.id].map((t) => <Card key={t.id} t={t} role={roles.find((r) => r.id === t.role)} live={liveState(t, state)} active={openId === t.id} waits={waitingFor(tickets ?? [], t).map((w) => w.id)} onOpen={() => setOpenId(t.id)} />)}
                 {byColumn[c.id].length === 0 && <p className="m-0 px-1.5 text-[13px] leading-5 text-text-tertiary">{c.says}.</p>}
               </div>
             </section>

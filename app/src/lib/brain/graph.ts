@@ -1,20 +1,29 @@
 // Diagrams in a markdown file. A fenced block written as ```mermaid holds a flowchart in Mermaid's own plain-text form: a person reads the text,
 // an agent reads and writes the text, and the reader draws the picture. Only flowcharts are drawn (`flowchart TD` or `graph LR`), and only the
-// parts that carry meaning: boxes, arrows, words on arrows. Colours, classes and subgraph frames are skipped, so the source stays the single truth.
+// parts that carry meaning: boxes, arrows, words on arrows, and `subgraph` groups as labelled frames. Colours and classes are skipped, so the source stays the single truth.
 // The layout is a small layered one: boxes go in rows from the start to the end, rows are ordered to keep arrows from crossing, and an arrow
-// that skips rows bends around the boxes between.
+// that skips rows bends around the boxes between. A box that is not in a group is kept out of that group's frame.
 
 export type Dir = "TB" | "BT" | "LR" | "RL";
-export type Shape = "box" | "round" | "stadium" | "diamond" | "circle" | "start" | "end";
-export type GNode = { id: string; label: string; shape: Shape };
-export type GEdge = { from: string; to: string; label: string; line: "solid" | "dotted" | "thick"; arrow: "end" | "both" | "none" };
-export type Graph = { dir: Dir; nodes: GNode[]; edges: GEdge[] };
+export type Shape = "box" | "round" | "stadium" | "diamond" | "circle" | "start" | "end" | "record";
+/** A box with rows: a class (name, note like <<interface>>, then its fields and its methods) or an entity (name, then its attributes). Each section is a list of rows, set apart by a line. */
+export type Rec = { title: string; note?: string; sections: string[][] };
+/** `group` is the id of the innermost subgraph the box stands in, if any. `record` is set for class and entity boxes. */
+export type GNode = { id: string; label: string; shape: Shape; group?: string; record?: Rec };
+/** What an end of an arrow looks like in a class or entity diagram (an inheritance triangle, a crow's foot and so on). */
+export type End = "none" | "arrow" | "triangle" | "diamond" | "diamondOpen" | "one" | "zeroOne" | "many" | "zeroMany";
+/** `ends` (start, end) replaces `arrow` for class and entity diagrams; `startText` and `endText` are the small words at the two ends (a count like "1" or "*"). */
+export type GEdge = { from: string; to: string; label: string; line: "solid" | "dotted" | "thick"; arrow: "end" | "both" | "none"; ends?: [End, End]; startText?: string; endText?: string };
+/** A `subgraph`: a labelled frame around its boxes. `parent` is the subgraph it stands in, if any. */
+export type GGroup = { id: string; title: string; parent?: string };
+export type Graph = { dir: Dir; nodes: GNode[]; edges: GEdge[]; groups: GGroup[] };
 
-export const MAX_NODES = 60;
+export const MAX_NODES = 300;
+export const MAX_EDGES = 600;
 
 const ID = /^[\p{L}\p{N}_]+/u;
 const OPENERS: [string, string, Shape][] = [["((", "))", "circle"], ["([", "])", "stadium"], ["[(", ")]", "box"], ["{{", "}}", "diamond"], ["[[", "]]", "box"], ["[", "]", "box"], ["(", ")", "round"], ["{", "}", "diamond"]];
-const SKIP = /^(subgraph\b|end\s*$|direction\b|classDef\b|class\b|style\b|linkStyle\b|click\b|accTitle\b|accDescr\b)/;
+const SKIP = /^(direction\b|classDef\b|class\b|style\b|linkStyle\b|click\b|accTitle\b|accDescr\b)/;
 
 const tidy = (s: string) => s.replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, "").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/^`+|`+$/g, "").trim();
 
@@ -24,14 +33,18 @@ class Reader {
   line: string;
   nodes: Map<string, GNode>;
   edges: GEdge[];
-  constructor(line: string, nodes: Map<string, GNode>, edges: GEdge[]) { this.line = line; this.nodes = nodes; this.edges = edges; }
+  group: string | undefined; // the subgraph the line stands in
+  constructor(line: string, nodes: Map<string, GNode>, edges: GEdge[], group?: string) { this.line = line; this.nodes = nodes; this.edges = edges; this.group = group; }
 
   private ws(p: number) { while (p < this.line.length && /\s/.test(this.line[p])) p++; return p; }
 
   private define(id: string, label: string | null, shape: Shape | null) {
     const had = this.nodes.get(id);
-    if (!had) this.nodes.set(id, { id, label: label ?? id, shape: shape ?? "box" });
-    else if (label !== null) { had.label = label; had.shape = shape ?? had.shape; }
+    if (!had) this.nodes.set(id, { id, label: label ?? id, shape: shape ?? "box", group: this.group });
+    else {
+      if (label !== null) { had.label = label; had.shape = shape ?? had.shape; }
+      if (this.group && !had.group) had.group = this.group; // a box first met outside, then named inside a subgraph, stands in that subgraph
+    }
   }
 
   /** One box, or several joined by `&` ("A & B --> C"). */
@@ -131,23 +144,45 @@ export function parseGraph(src: string): { ok: true; graph: Graph } | { ok: fals
   if (!head) return { ok: false, error: `Kona draws flowcharts, written "flowchart TD" (top to bottom) or "flowchart LR" (left to right). This one starts with "${items[0].text.slice(0, 40)}".` };
   const dir = ((head[2] ?? "TB").toUpperCase().replace("TD", "TB")) as Dir;
   const nodes = new Map<string, GNode>(), edges: GEdge[] = [];
+  const groups: GGroup[] = [], open: string[] = [];
   for (const { n, text } of items.slice(1)) {
+    const sg = /^subgraph\b\s*(.*)$/i.exec(text);
+    if (sg) {
+      // `subgraph id [Title]`, `subgraph id["Title"]`, or only words (which are the title and the name)
+      const m = /^([\p{L}\p{N}_]+)\s*\[(.*)\]$/u.exec(sg[1].trim());
+      const title = tidy(((m ? m[2] : sg[1]).trim()).replace(/^"|"$/g, ""));
+      let id = m ? m[1] : title.replace(/\s+/g, "_");
+      while (!id || groups.some((x) => x.id === id)) id = `${id || "group"}_${groups.length + 1}`;
+      groups.push({ id, title: title || id, parent: open[open.length - 1] });
+      open.push(id);
+      continue;
+    }
+    if (/^end$/i.test(text)) { open.pop(); continue; }
     if (SKIP.test(text)) continue;
-    const bad = new Reader(text, nodes, edges).statement();
+    const bad = new Reader(text, nodes, edges, open[open.length - 1]).statement();
     if (bad) return { ok: false, error: `Line ${n}: ${bad}.` };
   }
   if (nodes.size === 0) return { ok: false, error: "The diagram has no boxes." };
   if (nodes.size > MAX_NODES) return { ok: false, error: `The diagram has ${nodes.size} boxes. Kona draws up to ${MAX_NODES}; split it into two diagrams.` };
-  return { ok: true, graph: { dir, nodes: [...nodes.values()], edges } };
+  if (edges.length > MAX_EDGES) return { ok: false, error: `The diagram has ${edges.length} arrows. Kona draws up to ${MAX_EDGES}; split it into two diagrams.` };
+  // a subgraph with no box in it (or in anything inside it) is not drawn
+  const used = new Set<string>();
+  for (const nd of nodes.values()) for (let cur = nd.group; cur && !used.has(cur); cur = groups.find((x) => x.id === cur)?.parent) used.add(cur);
+  return { ok: true, graph: { dir, nodes: [...nodes.values()], edges, groups: groups.filter((x) => used.has(x.id)) } };
 }
 
-/** Which kind of diagram a block holds, by its first line: "flow", "sequence", "state", or the word it starts with when Kona cannot draw it. */
+/** Which kind of diagram a block holds, by its first line: "flow", "sequence", "state", "class", "er", "mindmap", "gantt", "pie", or the word it starts with when Kona cannot draw it. */
 export function diagramKind(src: string): string {
   const first = src.replace(/\r/g, "").split("\n").map((l) => l.trim()).find((l) => l !== "" && !l.startsWith("%%")) ?? "";
   const word = /^[A-Za-z][\w-]*/.exec(first)?.[0] ?? "";
   if (/^(flowchart|graph)$/i.test(word)) return "flow";
   if (word === "sequenceDiagram") return "sequence";
   if (/^stateDiagram(-v2)?$/.test(word)) return "state";
+  if (/^classDiagram(-v2)?$/.test(word)) return "class";
+  if (word === "erDiagram") return "er";
+  if (word === "mindmap") return "mindmap";
+  if (word === "gantt") return "gantt";
+  if (word === "pie") return "pie";
   return word || "empty";
 }
 
@@ -185,7 +220,7 @@ export function parseState(src: string): { ok: true; graph: Graph } | { ok: fals
   }
   if (nodes.size === 0) return { ok: false, error: "The diagram has no states." };
   if (nodes.size > MAX_NODES) return { ok: false, error: `The diagram has ${nodes.size} states. Kona draws up to ${MAX_NODES}; split it into two diagrams.` };
-  return { ok: true, graph: { dir, nodes: [...nodes.values()], edges } };
+  return { ok: true, graph: { dir, nodes: [...nodes.values()], edges, groups: [] } };
 }
 
 /** The diagram in one plain line each, for a screen reader and for the picture's tooltip. */
@@ -202,10 +237,15 @@ export function describe(g: Graph): string {
 // ---- layout ----
 
 export type PNode = GNode & { x: number; y: number; w: number; h: number; lines: string[] };
-export type PEdge = GEdge & { path: string; lx: number; ly: number; lw: number };
-export type Layout = { width: number; height: number; nodes: PNode[]; edges: PEdge[] };
+/** Where the small word at one end of an arrow stands, and which way it reads from there. */
+export type EndLabel = { x: number; y: number; anchor: "start" | "end" };
+export type PEdge = GEdge & { path: string; lx: number; ly: number; lw: number; startLabel?: EndLabel; endLabel?: EndLabel };
+/** A subgraph's frame: `depth` is how many frames it stands in (0 for the outermost), so inner frames can be drawn over outer ones. */
+export type PFrame = { id: string; title: string; x: number; y: number; w: number; h: number; depth: number };
+export type Layout = { width: number; height: number; nodes: PNode[]; edges: PEdge[]; frames: PFrame[] };
 
 const LINE_H = 18, WRAP = 22, PAD = 20;
+const FRAME_PAD = 18, FRAME_TITLE = 26; // room kept inside a frame around its boxes, and the strip for its title on top
 
 function wrap(label: string): string[] {
   const out: string[] = [];
@@ -219,7 +259,16 @@ function wrap(label: string): string[] {
   return out;
 }
 
+/** The rows of a record box are drawn a little smaller than a label. */
+export const REC_ROW = 17, REC_HEAD = 30, REC_NOTE = 16, REC_PAD = 8;
+
 function sizeOf(n: GNode, charW: number): { lines: string[]; w: number; h: number } {
+  if (n.shape === "record" && n.record) {
+    const r = n.record, rowW = charW * 0.9;
+    const wide = Math.max(r.title.length * charW + 8, ...(r.note ? [r.note.length * rowW] : []), ...r.sections.flat().map((t) => t.length * rowW));
+    const h = REC_HEAD + (r.note ? REC_NOTE : 0) + r.sections.reduce((s, sec) => s + sec.length * REC_ROW + REC_PAD * 2, 0) + (r.sections.length === 0 ? REC_PAD : 0);
+    return { lines: [r.title], w: Math.max(Math.round(wide + 28), 96), h: Math.round(h) };
+  }
   const lines = wrap(n.label);
   const tw = Math.max(...lines.map((l) => l.length)) * charW, th = lines.length * LINE_H;
   switch (n.shape) {
@@ -277,10 +326,16 @@ export function layoutGraph(g: Graph, charW = 8): Layout {
   const rowOf: number[] = [...row];
   const across: number[] = sizes.map((s) => (horiz ? s.h : s.w)); // size across the flow
   const along: number[] = sizes.map((s) => (horiz ? s.w : s.h)); // size along the flow
+  // the subgraphs each box (and each stand-in point) stands in, outermost first; a stand-in stands in what both ends of its arrow stand in
+  const groups = g.groups ?? [];
+  const parentOf = new Map(groups.map((x) => [x.id, x.parent]));
+  const pathOf = (id?: string): string[] => { const p: string[] = []; for (let cur = id; cur; cur = parentOf.get(cur)) p.unshift(cur); return p; };
+  const vpath: string[][] = g.nodes.map((n) => pathOf(n.group));
   const chains: number[][] = [];
   for (const e of eff) {
     const chain = [e.a];
-    for (let r = row[e.a] + 1; r < row[e.b]; r++) { rowOf.push(r); across.push(10); along.push(0); chain.push(rowOf.length - 1); }
+    const common = vpath[e.a].filter((id, i) => vpath[e.b][i] === id);
+    for (let r = row[e.a] + 1; r < row[e.b]; r++) { rowOf.push(r); across.push(10); along.push(0); vpath.push(common); chain.push(rowOf.length - 1); }
     chain.push(e.b);
     chains.push(chain);
   }
@@ -327,11 +382,56 @@ export function layoutGraph(g: Graph, charW = 8): Layout {
     for (let r = rows.length - 2; r >= 0; r--) settle(rows[r], down);
   }
 
+  // 5b. a box (or arrow) that is not in a subgraph is moved out of that subgraph's frame, to whichever side it is nearer. The frame is as wide as the subgraph's boxes in all its rows,
+  // so a few rounds are needed: moving one box can crowd the next one in its row. A box on the title side of a frame (the top) keeps the strip for the title free as well.
+  const horizTitle = horiz ? FRAME_TITLE : 0; // left to right, the across axis is y, and the title sits on the low side of it
+  // each frame inside another one adds its own strip for a title
+  const depthBelow = (id: string): number => Math.max(0, ...groups.filter((x) => x.parent === id).map((x) => 1 + depthBelow(x.id)));
+  const inGroup = (v: number, id: string) => vpath[v].includes(id);
+  const frameSpan = (id: string): { lo: number; hi: number; r0: number; r1: number } | null => {
+    let lo = Infinity, hi = -Infinity, r0 = Infinity, r1 = -Infinity;
+    for (let v = 0; v < N; v++) if (inGroup(v, id)) { lo = Math.min(lo, c[v] - across[v] / 2); hi = Math.max(hi, c[v] + across[v] / 2); r0 = Math.min(r0, rowOf[v]); r1 = Math.max(r1, rowOf[v]); }
+    return lo === Infinity ? null : { lo: lo - FRAME_PAD - horizTitle * (1 + depthBelow(id)), hi: hi + FRAME_PAD, r0, r1 };
+  };
+  const packRow = (r: number[]) => {
+    r.sort((x, y) => c[x] - c[y] || pos[x] - pos[y]);
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = 1; i < r.length; i++) c[r[i]] = Math.max(c[r[i]], c[r[i - 1]] + (across[r[i - 1]] + across[r[i]]) / 2 + GAP);
+      for (let i = r.length - 2; i >= 0; i--) c[r[i]] = Math.min(c[r[i]], c[r[i + 1]] - (across[r[i]] + across[r[i + 1]]) / 2 - GAP);
+    }
+  };
+  if (groups.length) {
+    const deepFirst = [...groups].sort((a, b) => pathOf(b.id).length - pathOf(a.id).length);
+    for (let round = 0; round < 12; round++) {
+      let moved = false;
+      for (const grp of deepFirst) {
+        const s = frameSpan(grp.id);
+        if (!s) continue;
+        const mid = (s.lo + s.hi) / 2;
+        const mine = pathOf(grp.id);
+        for (let r = s.r0; r <= s.r1; r++) {
+          for (const v of rows[r]) {
+            if (inGroup(v, grp.id)) continue;
+            // a box that stands in another frame needs that frame's padding too, or the two frames overlap
+            const room = GAP / 2 + (vpath[v].some((id) => !mine.includes(id)) ? FRAME_PAD : 0);
+            const l = c[v] - across[v] / 2, h = c[v] + across[v] / 2;
+            if (h > s.lo - room && l < s.hi + room) { c[v] = c[v] < mid ? s.lo - room - across[v] / 2 : s.hi + room + across[v] / 2; moved = true; }
+          }
+        }
+      }
+      if (!moved) break;
+      rows.forEach(packRow);
+    }
+  }
+
   // 6. along the flow: each row is as thick as its thickest box; arrows with words get more room
   const wordy = g.edges.some((e) => e.label);
   const labelW = (t: string) => Math.max(...t.split("\n").map((l) => l.length)) * 7 + 12;
   // left to right, the words of an arrow sit between two boxes along the flow, so that gap is as wide as the longest of them (and a little more)
-  const space = !wordy ? 58 : horiz ? Math.max(78, Math.max(...g.edges.map((e) => (e.label ? labelW(e.label) : 0))) + 56) : 78;
+  // a frame needs room between rows for its edge and, top to bottom, for its title (one strip for each frame inside another)
+  const deepest = groups.length ? 1 + Math.max(...groups.map((x) => depthBelow(x.id))) : 0;
+  const frameRoom = !groups.length ? 0 : horiz ? FRAME_PAD * 2 : FRAME_PAD * 2 + FRAME_TITLE * deepest;
+  const space = (!wordy ? 58 : horiz ? Math.max(78, Math.max(...g.edges.map((e) => (e.label ? labelW(e.label) : 0))) + 56) : 78) + frameRoom;
   const mid: number[] = [];
   let m = 0;
   rows.forEach((r, i) => { const t = Math.max(0, ...r.map((v) => along[v])); mid[i] = m + t / 2; m += t + space; });
@@ -347,6 +447,21 @@ export function layoutGraph(g: Graph, charW = 8): Layout {
     const [x, y] = at(i);
     return { ...n, x, y, w: sizes[i].w, h: sizes[i].h, lines: sizes[i].lines };
   });
+
+  // 7b. the frames: each is as big as its boxes and the frames inside it, plus the padding and the strip for its title on top
+  const frames: PFrame[] = [];
+  const frameOf = (id: string): { x0: number; y0: number; x1: number; y1: number } | null => {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    const take = (a: number, b: number, c2: number, d: number) => { x0 = Math.min(x0, a); y0 = Math.min(y0, b); x1 = Math.max(x1, c2); y1 = Math.max(y1, d); };
+    for (const n of nodes) if (n.group === id) take(n.x - n.w / 2, n.y - n.h / 2, n.x + n.w / 2, n.y + n.h / 2);
+    for (const k of groups) if (k.parent === id) { const r = frameOf(k.id); if (r) take(r.x0, r.y0, r.x1, r.y1); }
+    if (x0 === Infinity) return null;
+    const r = { x0: x0 - FRAME_PAD, y0: y0 - FRAME_PAD - FRAME_TITLE, x1: x1 + FRAME_PAD, y1: y1 + FRAME_PAD };
+    frames.push({ id, title: groups.find((k) => k.id === id)!.title, x: r.x0, y: r.y0, w: r.x1 - r.x0, h: r.y1 - r.y0, depth: pathOf(id).length - 1 });
+    return r;
+  };
+  for (const k of groups) if (!k.parent) frameOf(k.id);
+  frames.sort((a, b) => a.depth - b.depth);
 
   // 8. arrows: leave the box on the side facing the flow, pass the stand-in points, arrive on the side facing back
   const edges: PEdge[] = [];
@@ -367,7 +482,11 @@ export function layoutGraph(g: Graph, charW = 8): Layout {
         : ` C ${px.toFixed(1)} ${((py + qy) / 2).toFixed(1)} ${qx.toFixed(1)} ${((py + qy) / 2).toFixed(1)} ${qx.toFixed(1)} ${qy.toFixed(1)}`;
     }
     const k = Math.floor((pts.length - 1) / 2);
-    edges.push({ ...e.ref, path: d, lx: (pts[k][0] + pts[k + 1][0]) / 2, ly: (pts[k][1] + pts[k + 1][1]) / 2, lw: e.ref.label ? labelW(e.ref.label) : 0 });
+    // the small words at the two ends (a count like "1" or "*"): beside the arrow, just outside the box, on the side the flow runs
+    const s0 = pts[0], s1 = pts[pts.length - 1], sg = flip ? -1 : 1;
+    const startLabel: EndLabel | undefined = !e.ref.startText ? undefined : horiz ? { x: s0[0] + sg * 6, y: s0[1] - 8, anchor: sg > 0 ? "start" : "end" } : { x: s0[0] + 8, y: s0[1] + (sg > 0 ? 16 : -8), anchor: "start" };
+    const endLabel: EndLabel | undefined = !e.ref.endText ? undefined : horiz ? { x: s1[0] - sg * 6, y: s1[1] - 8, anchor: sg > 0 ? "end" : "start" } : { x: s1[0] + 8, y: s1[1] + (sg > 0 ? -8 : 16), anchor: "start" };
+    edges.push({ ...e.ref, path: d, lx: (pts[k][0] + pts[k + 1][0]) / 2, ly: (pts[k][1] + pts[k + 1][1]) / 2, lw: e.ref.label ? labelW(e.ref.label) : 0, startLabel, endLabel });
   });
   for (const e of loops) {
     const n = nodes[idx.get(e.from)!];
@@ -379,12 +498,17 @@ export function layoutGraph(g: Graph, charW = 8): Layout {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   const grow = (l: number, t: number, r: number, b: number) => { x0 = Math.min(x0, l); y0 = Math.min(y0, t); x1 = Math.max(x1, r); y1 = Math.max(y1, b); };
   for (const n of nodes) grow(n.x - n.w / 2, n.y - n.h / 2, n.x + n.w / 2, n.y + n.h / 2);
+  for (const f of frames) grow(f.x, f.y, f.x + f.w, f.y + f.h);
   for (const e of edges) if (e.lw) grow(e.lx - e.lw / 2, e.ly - 10, e.lx + e.lw / 2, e.ly + 10);
+  for (const e of edges) for (const l of [e.startLabel, e.endLabel]) if (l) grow(l.x - 24, l.y - 12, l.x + 24, l.y + 6);
   const dx = PAD - x0, dy = PAD - y0;
   for (const n of nodes) { n.x += dx; n.y += dy; }
+  for (const f of frames) { f.x += dx; f.y += dy; }
   for (const e of edges) {
     e.lx += dx; e.ly += dy;
+    if (e.startLabel) { e.startLabel.x += dx; e.startLabel.y += dy; }
+    if (e.endLabel) { e.endLabel.x += dx; e.endLabel.y += dy; }
     e.path = e.path.replace(/(-?\d+(?:\.\d+)?) (-?\d+(?:\.\d+)?)/g, (_, a: string, b: string) => `${(Number(a) + dx).toFixed(1)} ${(Number(b) + dy).toFixed(1)}`);
   }
-  return { width: Math.ceil(x1 - x0 + PAD * 2), height: Math.ceil(y1 - y0 + PAD * 2), nodes, edges };
+  return { width: Math.ceil(x1 - x0 + PAD * 2), height: Math.ceil(y1 - y0 + PAD * 2), nodes, edges, frames };
 }

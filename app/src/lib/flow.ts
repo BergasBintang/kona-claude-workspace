@@ -74,6 +74,18 @@ export function flowChains(tickets: { id: string; status: string }[], edges: Edg
   return loose.length ? [...chains, { start: "", ids: loose, linked: false }] : chains;
 }
 
+/**
+ * The tickets a ticket still waits for before it may start (decision 115), the same rule as `waiting_for` in `tickets.rs`: a ticket that hands off to it must be in Review or Done (it cannot
+ * reach Review without its handoff), and a ticket it waits for in a workflow must be Done. Only a ticket in Backlog or Ready waits; one already started is never held again.
+ */
+export function waitingFor(all: { id: string; status: string; hands_off_to: string[]; blocked_by: string[] }[], t: { id: string; status: string; blocked_by: string[] }): { id: string; status: string }[] {
+  if (t.status !== "backlog" && t.status !== "ready") return [];
+  return all
+    .filter((p) => p.id !== t.id && ((p.hands_off_to.includes(t.id) && p.status !== "review" && p.status !== "done") || (t.blocked_by.includes(p.id) && p.status !== "done")))
+    .map((p) => ({ id: p.id, status: p.status }))
+    .sort((a, b) => a.id.localeCompare(b.id));
+}
+
 /** Whether a new arrow from `from` to `to` would close a loop: there is already a way from `to` back to `from`. */
 export function wouldLoop(edges: Edge[], from: string, to: string): boolean {
   const next: Record<string, string[]> = {};

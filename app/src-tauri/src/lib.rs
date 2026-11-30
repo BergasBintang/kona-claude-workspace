@@ -79,7 +79,7 @@ fn check_launch(mode: &str, model: &str, resume: Option<&str>) -> Result<(), Str
 }
 
 #[tauri::command]
-async fn start_session(app: AppHandle, sessions: State<'_, Sessions>, roles: State<'_, Roles>, accounts: State<'_, Accounts>, voice: State<'_, Voice>, projects: State<'_, Projects>, folder: String, role_id: Option<String>, account_id: Option<String>, use_voice: bool, ticket_id: Option<String>, brain_digest: Option<String>, servers: State<'_, ssh::Servers>, model: String, mode: String, resume: Option<String>) -> Result<String, String> {
+async fn start_session(app: AppHandle, sessions: State<'_, Sessions>, roles: State<'_, Roles>, accounts: State<'_, Accounts>, voice: State<'_, Voice>, projects: State<'_, Projects>, folder: String, role_id: Option<String>, account_id: Option<String>, use_voice: bool, ticket_id: Option<String>, brain_digest: Option<String>, servers: State<'_, ssh::Servers>, model: String, mode: String, resume: Option<String>, start_anyway: Option<bool>) -> Result<String, String> {
     let role = match role_id {
         Some(id) => Some(roles.get(&id).ok_or("That role does not exist any more")?),
         None => None,
@@ -100,6 +100,11 @@ async fn start_session(app: AppHandle, sessions: State<'_, Sessions>, roles: Sta
     let who = format!("the owner{}", role.as_ref().map(|r| format!(", as {}", r.the())).unwrap_or_default());
     let tdir = tickets::dir(std::path::Path::new(&folder));
     let mut work_dir = folder.clone();
+    // a ticket does not start while the tickets before it are unfinished (decision 115); the owner can start it anyway, and the history says so
+    if let Some(id) = &ticket_id && let Some(why) = tickets::why_not_yet(&tdir, id) {
+        if start_anyway != Some(true) { return Err(why); }
+        let _ = tickets::update(&tdir, id, tickets::Patch { note: Some("started before the tickets it waits for were finished, by the owner's choice".into()), ..Default::default() }, "Kona");
+    }
     let ticket = match &ticket_id {
         Some(id) => {
             let t = tickets::get(&tdir, id)?;

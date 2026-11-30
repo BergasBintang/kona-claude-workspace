@@ -313,6 +313,26 @@ fn list_connections(ctx: &Ctx) -> String {
     out.join("\n")
 }
 
+/// The chains on the Board's Flow page, with the names the owner sees there. Read only. A worker names a chain by this name when it talks about work that is handed on.
+fn list_chains(ctx: &Ctx) -> String {
+    let all = tickets::list(&ctx.dir);
+    let chains = tickets::chains(&all);
+    if chains.is_empty() { return "No ticket in this project is linked to another one, so there are no chains yet. A chain is made when a ticket hands off to another (hands_off_to) or waits for another.".into(); }
+    let going = chains.iter().filter(|c| !c.finished).count();
+    let mut out = vec![format!("{} chains on the Flow page, {} still going. A chain is the tickets joined by arrows (hands off to, or waits for); its name is the workflow, or else the title, of its first ticket. Say the chain's name when you talk about it.", chains.len(), going)];
+    for c in &chains {
+        out.push(format!("\nChain \"{}\"{}", c.name, if c.finished { " (finished: every ticket is done)" } else { "" }));
+        for id in &c.ids {
+            if let Some(t) = all.iter().find(|t| &t.id == id) {
+                let to: Vec<&str> = t.hands_off_to.iter().filter(|x| c.ids.contains(x)).map(String::as_str).collect();
+                let handoff = if t.hands_off_to.is_empty() { "" } else if t.handoff.trim().is_empty() { " - no handoff written yet" } else { " - handoff written" };
+                out.push(format!("  {}{}{}", line(ctx, t), if to.is_empty() { String::new() } else { format!(" -> hands off to {}", to.join(", ")) }, handoff));
+            }
+        }
+    }
+    out.join("\n")
+}
+
 /// How one person refers to another: "Kiki the Product".
 fn the(r: &(String, String, String)) -> String {
     if r.2.is_empty() { r.1.clone() } else { format!("{} the {}", r.2, r.1) }
@@ -324,6 +344,8 @@ fn tools() -> Value {
         {"name": "list_tickets", "description": "List the tickets of this project, one line each. Optionally only one column.",
          "inputSchema": {"type": "object", "properties": {"status": {"type": "string", "enum": ["backlog", "ready", "in-progress", "review", "done"]}}}},
         {"name": "list_team", "description": "Who is on the team in this Kona: each person's name, job, what they do, how freely they work, and the skills and tool servers they may use in this project. Use it to know who does what, and before you hand work to someone.",
+         "inputSchema": {"type": "object", "properties": {}}},
+        {"name": "list_chains", "description": "The chains of tickets on the Board's Flow page, by the names the owner sees there: each chain's name, its tickets in the order work is handed on, who does each, its status and whether a handoff is written. Use it to say which chain a ticket belongs to, and call a chain by its name when you talk to the owner.",
          "inputSchema": {"type": "object", "properties": {}}},
         {"name": "list_connections", "description": "The tool servers (MCP) Kona knows for this project, as the owner's Connections screen (Access tab) shows them: each one's name, where it comes from (this project, or found in another project and which), whether it is used in this project, which people may use it, and how it started in each person's open conversation (connected, could not start, still starting). Read only: only the owner switches servers on or off. Use it instead of `claude mcp list`, which does not show what Kona allows.",
          "inputSchema": {"type": "object", "properties": {}}},
@@ -385,6 +407,7 @@ fn line(ctx: &Ctx, t: &Ticket) -> String {
 fn full(ctx: &Ctx, t: &Ticket) -> String {
     let mut s = format!("{}\nStatus: {}\nRole: {}\nRaised by: {}\nNext: {}\nWaiting on the owner: {}\n", line(ctx, t), t.status,
         t.role.as_ref().and_then(|r| ctx.roles.iter().find(|x| &x.0 == r)).map(the).unwrap_or_else(|| "none".to_string()), t.raised_by, if t.next.is_empty() { "-" } else { &t.next }, if t.waiting { "yes" } else { "no" });
+    if let Some(c) = tickets::chains(&tickets::list(&ctx.dir)).iter().find(|c| c.ids.contains(&t.id)) { s.push_str(&format!("Chain: {}\n", c.name)); }
     if !t.hands_off_to.is_empty() { s.push_str(&format!("Hands off to: {}\n", t.hands_off_to.join(", "))); }
     if !t.handoff.trim().is_empty() { s.push_str(&format!("Handoff:\n{}\n", t.handoff)); }
     s.push_str(&format!("\nDescription:\n{}\n\nDone when:\n{}\n\nHistory:\n", if t.description.is_empty() { "-" } else { &t.description }, if t.acceptance.is_empty() { "-" } else { &t.acceptance }));
@@ -405,6 +428,7 @@ fn call(ctx: &Ctx, name: &str, a: &Value) -> Result<String, String> {
         }
         "list_team" => Ok(list_team(ctx)),
         "list_connections" => Ok(list_connections(ctx)),
+        "list_chains" => Ok(list_chains(ctx)),
         "get_ticket" => Ok(full(ctx, &tickets::get(&ctx.dir, &text_of(a, "id").unwrap_or_default())?)),
         "create_ticket" => {
             let status = text_of(a, "status");
@@ -423,6 +447,10 @@ fn call(ctx: &Ctx, name: &str, a: &Value) -> Result<String, String> {
             }
             if tickets::get(&ctx.dir, &id)?.status == "done" {
                 return Err("This ticket is done. Only the owner can change it now.".into());
+            }
+            // a worker cannot start a ticket whose earlier tickets are unfinished (decision 115); only the owner can start it anyway
+            if status.as_deref() == Some("in-progress") {
+                if let Some(why) = tickets::why_not_yet(&ctx.dir, &id) { return Err(format!("{why} Ask the owner if it should start anyway.")); }
             }
             // the gate (decision 111): a ticket that hands off to another cannot go to review without a handoff, so the next person is never left to find the way again
             if status.as_deref() == Some("review") {
@@ -552,6 +580,45 @@ mod tests {
         std::fs::write(c.project.join(".kona").join("mcp-on.json"), r#"{"on": []}"#).unwrap();
         let said = list_team(&c);
         assert!(said.contains("Skills here: make-a-mockup") && said.contains("playwright (ticked, but switched off in this project"), "{said}");
+    }
+
+    #[test]
+    fn a_worker_can_read_the_chains_by_the_names_the_flow_page_shows() {
+        let c = ctx("chains");
+        assert!(list_chains(&c).contains("no chains yet"));
+        let a = tickets::create(&c.dir, NewTicket { title: "Write the wording".into(), workflow: "Launch pages".into(), ..Default::default() }, "test").unwrap();
+        let b = tickets::create(&c.dir, NewTicket { title: "Build the pages".into(), ..Default::default() }, "test").unwrap();
+        let _loose = tickets::create(&c.dir, NewTicket { title: "Alone".into(), ..Default::default() }, "test").unwrap();
+        call(&c, "update_ticket", &json!({"id": a.id, "hands_off_to": [b.id]})).unwrap();
+        let said = list_chains(&c);
+        assert!(said.contains("Chain \"Launch pages\"") && said.contains(&format!("hands off to {}", b.id)) && said.contains("no handoff written yet"), "{said}");
+        assert!(!said.contains("Alone"), "a ticket with no arrow is in no chain: {said}");
+        assert!(full(&c, &tickets::get(&c.dir, &b.id).unwrap()).contains("Chain: Launch pages"));
+    }
+
+    #[test]
+    fn a_ticket_does_not_start_while_the_tickets_before_it_are_unfinished() {
+        let c = ctx("waits");
+        let a = tickets::create(&c.dir, NewTicket { title: "First".into(), status: Some("ready".into()), ..Default::default() }, "test").unwrap();
+        let b = tickets::create(&c.dir, NewTicket { title: "Second".into(), status: Some("ready".into()), ..Default::default() }, "test").unwrap();
+        call(&c, "update_ticket", &json!({"id": a.id, "hands_off_to": [b.id]})).unwrap();
+        // the first is still ready: the second waits, for a worker and for a session the owner starts
+        let refused = call(&c, "update_ticket", &json!({"id": b.id, "status": "in-progress"})).unwrap_err();
+        assert!(refused.contains(&format!("waits for {} (ready)", a.id)) && refused.contains("Review or Done"), "{refused}");
+        assert!(tickets::why_not_yet(&c.dir, &b.id).is_some());
+        // the first one has no one before it, so it starts; in progress is still not enough for the second
+        call(&c, "update_ticket", &json!({"id": a.id, "status": "in-progress"})).unwrap();
+        assert!(tickets::why_not_yet(&c.dir, &b.id).unwrap().contains("(in-progress)"));
+        // review needs the handoff, and then the second may start
+        call(&c, "update_ticket", &json!({"id": a.id, "status": "review", "handoff": "The first part is finished and saved in the notes; read it before you start the second."})).unwrap();
+        assert!(tickets::why_not_yet(&c.dir, &b.id).is_none());
+        call(&c, "update_ticket", &json!({"id": b.id, "status": "in-progress"})).unwrap();
+        // a ticket already started is not held again, even if the one before it is sent back
+        call(&c, "update_ticket", &json!({"id": a.id, "status": "in-progress"})).unwrap();
+        assert!(tickets::why_not_yet(&c.dir, &b.id).is_none());
+        // a step of a workflow waits until what it waits for is done, not only in review
+        let w = tickets::create(&c.dir, NewTicket { title: "Step".into(), status: Some("ready".into()), blocked_by: vec![a.id.clone()], ..Default::default() }, "test").unwrap();
+        assert!(tickets::why_not_yet(&c.dir, &w.id).is_some());
     }
 
     #[test]

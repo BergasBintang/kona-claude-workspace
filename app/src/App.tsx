@@ -426,7 +426,8 @@ export default function App() {
   };
 
   // Start a session from a ticket card: the role's model, mode and account, the voice as set, and the ticket told to Claude.
-  const startTicket = async (t: TicketView) => {
+  // `anyway` is the owner's choice to start a ticket whose earlier tickets are not finished (decision 115); Kona refuses it otherwise
+  const startTicket = async (t: TicketView, anyway = false) => {
     if (!project || !persona) return;
     const role = roles.find((r) => r.id === t.role);
     if (!role) throw new Error("Choose a role for this ticket first");
@@ -437,7 +438,7 @@ export default function App() {
     const status = await accountStatus(accountId);
     if (!status.logged_in) throw new Error("That account is not signed in. Sign in from the welcome page, under Settings.");
     const brainDigest = await buildDigest(project.id, { roleId: role.id, roleName: role.name, ticketId: t.id });
-    const id = await invoke<string>("start_session", { folder: project.folder, roleId: role.id, accountId, useVoice: persona.enabled, ticketId: t.id, brainDigest, model: role.model, mode: role.mode, resume: null });
+    const id = await invoke<string>("start_session", { folder: project.folder, roleId: role.id, accountId, useVoice: persona.enabled, ticketId: t.id, brainDigest, model: role.model, mode: role.mode, resume: null, startAnyway: anyway });
     setLastAccount(accountId); remember("kona.account", accountId);
     const text = `Start on ticket ${t.id}: ${t.title}.`;
     dispatch({ type: "user-sent", sessionId: id, text, images: [] });

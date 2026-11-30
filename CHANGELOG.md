@@ -2,6 +2,19 @@
 
 Newest first. How versions are named: `docs/VERSIONING.md`.
 
+## 0.53.0, 2026-12-01
+
+A ticket now waits for the tickets before it, the Flow page has zoom and the same states as the Journey page, workers know the chains by name, and notes can draw more kinds of diagram.
+
+- **A ticket waits for the tickets before it.** A ticket that another ticket hands off to cannot start until every ticket before it is in Review or Done (a ticket cannot reach Review without its handoff, so its notes are written). The Start button says what it waits for, a card on the Board and on the Flow page says "After T-0004", and a worker who tries to start it is refused. Only you can start it anyway, with Start anyway, and the ticket's history says so. A step of a workflow still waits for Done.
+- **Flow cards.** Every card has four states, like the Journey page: at rest, pointed at (its arrows light up, teal for the ones coming in and brown for the ones going out), held by a click (the rest nearly vanishes, Esc or a click on empty space lets go) and open (a second click opens the ticket). The cards are taller, so a long title and "No handoff yet" no longer overlap.
+- **Zoom on the Flow page.** Zoom out, zoom in and centre, beside the other buttons on the Board. Centre fits the whole flow in the window and goes back to the readable size when pressed again. The top row wraps, so it stays whole in half and quarter windows.
+- **Workers know the chains.** A new tool, `list_chains`, gives every chain by the name the Flow page shows, with its tickets in order, who does each one and whether a handoff is written. `get_ticket` says which chain a ticket is in, and every worker is told to say the chain's name.
+- **Diagrams in notes: zoom and states.** Every picture has zoom out, zoom in and centre. A box in a flowchart has the same four states, and a second click lists what leads in and what goes out.
+- **Diagrams in notes: groups and size.** `subgraph` groups are drawn as labelled frames, nested ones too, with the other boxes kept out of them. A flowchart can have up to 300 boxes and 600 arrows (it was 60 boxes).
+- **Diagrams in notes: more kinds.** Class diagrams, entity (ER) diagrams, mind maps, Gantt charts and pie charts are drawn, as well as flowcharts, sequence and state diagrams. A kind Kona cannot draw yet (user journey, git graph, quadrant and others) still shows its text with a note saying what it draws.
+- **Not checked.** The new diagrams were looked at in a throwaway note, not in your own notes. Start anyway was proven by the call it makes, not by pressing the button. Not drawn yet: arrows between Gantt tasks, frames for class namespaces and for groups in state diagrams, and Gantt dates in any format but YYYY-MM-DD.
+
 ## 0.52.0, 2026-11-30
 
 Tickets hand work to each other, the Board has a Flow page, workers set up all at once in Settings, errors appear as toasts, and the notes keep themselves in order.
