@@ -2,6 +2,16 @@
 
 Newest first. How versions are named: `docs/VERSIONING.md`.
 
+## 0.54.0, 2026-12-03
+
+The lines on the Journey map and on the Flow page now have straight stretches with rounded corners, and the README is a proper front page.
+
+- **Rounded elbow lines.** A line between two steps (Journey) or two tickets (Flow) leaves flat, goes up or down along one vertical stretch, and enters the next box flat, with rounded corners. The lines of one box share their vertical stretch, and boxes in other rows keep their own, so a box that leads to many steps looks like a tree. A line that skips over columns comes down just before the box it points to, not in the middle of the map. A line between two boxes in the same row stays straight. A line that goes back (a loop) leaves the bottom of a box and runs below both boxes; on the Flow page a ticket that is not to the right of the one before it gets the same loop. The words on a line sit on its last flat stretch. The teal and brown colours, the dashes of an error and the dimmed lines are as before. Both pages draw their lines with the same code now.
+- **`KONA_DATA_DIR`.** Set it to an empty folder before starting Kona and the program keeps its projects, accounts and cost ledger there instead of in `%APPDATA%\Kona`, so a throwaway copy can run without touching yours. Nothing changes when it is not set.
+- **A new README.** A logo, badges, a picture of the office, what Kona does, a gallery of nine screens from a made-up sample project, how to install and build it, privacy, and a map of the docs.
+- **Written down, not built.** Three tickets in the project's own board: circular tickets (T-0050), what Meetings should be (T-0051), and lines that never pass behind a box (T-0052).
+- **Not checked.** The new lines were looked at in the real window on a real 45-line Journey map and on a Flow page, but not at every zoom level and not in a narrow window. A long line still runs flat behind any box in its way, and a loop still runs down through boxes under it (T-0052). Two boxes whose rows land on the same offset can still share a vertical stretch. The installer was built and published by the release steps; it was not installed over an older copy by hand.
+
 ## 0.53.0, 2026-12-01
 
 A ticket now waits for the tickets before it, the Flow page has zoom and the same states as the Journey page, workers know the chains by name, and notes can draw more kinds of diagram.
