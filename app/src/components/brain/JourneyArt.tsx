@@ -1,6 +1,7 @@
 // The drawing parts of the Journey view (ticket T-0037): a small pixel mark for each kind of actor, the box of a step and the line between two steps.
 // Everything that tells two boxes apart is shape, mark and word together, never colour alone: a person is a rounded box with a person mark, the system a square box
 // with a stack mark, an AI a dashed box with a spark, and one person talking to another a doubled rounded box with two heads.
+import { forwardPoints, loopPoints, rounded, type Pt } from "../../lib/elbow";
 import { Glyph, type GlyphState } from "../ui";
 import { wrapWords, type Edge, type Placed } from "../../lib/brain/journeylayout.ts";
 import type { Actor, Status, Step } from "../../lib/brain/journey.ts";
@@ -68,22 +69,30 @@ export function StepBox({ step, at, actor, on, dim, faint = false, veil = false,
   );
 }
 
-/** One line from a step to the next. A line that goes back (a loop) runs under the boxes; an error branch is dashed and ends in a bang. */
-/** the curve of a line (a cubic curve through four points) and the middle spot for its words */
+/** One line from a step to the next: straight stretches with rounded corners. Lines from one box share a trunk, so a box that leads to many steps looks like a tree. A line that goes back (a loop) runs under the boxes; an error branch is dashed and ends in a bang. */
+/** the line of an edge (see lib/elbow.ts), and the middle spot for its words */
 function curve(edge: Edge, from: Placed, to: Placed) {
   const sx = from.x + from.w, sy = from.y + from.h / 2, tx = to.x, ty = to.y + to.h / 2;
   if (edge.back || tx <= sx) {
     // out of the bottom of the box and into the bottom of the other, in a loop below both
     const x1 = from.x + from.w / 2, y1 = from.y + from.h, x2 = to.x + to.w / 2, y2 = to.y + to.h;
-    const low = Math.max(y1, y2) + 26;
-    return { d: `M${x1} ${y1} C${x1} ${low} ${x2} ${low} ${x2} ${y2 + 2}`, lx: (x1 + x2) / 2, ly: low - 6, p: [[x1, y1], [x1, low], [x2, low], [x2, y2 + 2]] as Pt[] };
+    const p = loopPoints(x1, y1, x2, y2 + 2, 26);
+    return { d: rounded(p), lx: (x1 + x2) / 2, ly: p[1][1] - 6, p };
   }
-  const dx = Math.max(32, (tx - sx) / 2);
-  return { d: `M${sx} ${sy} C${sx + dx} ${sy} ${tx - dx} ${ty} ${tx - 3} ${ty}`, lx: (sx + tx) / 2, ly: (sy + ty) / 2 - 5, p: [[sx, sy], [sx + dx, sy], [tx - dx, ty], [tx - 3, ty]] as Pt[] };
+  const p = forwardPoints(sx, sy, tx - 3, ty, from.w);
+  // the words go on the last flat stretch, which is clear of the shared vertical one
+  return { d: rounded(p), lx: (p[p.length - 2][0] + p[p.length - 1][0]) / 2, ly: ty - 5, p };
 }
-type Pt = [number, number];
-/** the point of the curve a fraction t of the way along it */
-const along = (p: Pt[], t: number): Pt => { const u = 1 - t; return [u * u * u * p[0][0] + 3 * u * u * t * p[1][0] + 3 * u * t * t * p[2][0] + t * t * t * p[3][0], u * u * u * p[0][1] + 3 * u * u * t * p[1][1] + 3 * u * t * t * p[2][1] + t * t * t * p[3][1]]; };
+/** the point a fraction t of the way along the line (by its length) */
+const along = (p: Pt[], t: number): Pt => {
+  const lens = p.slice(1).map((q, i) => Math.hypot(q[0] - p[i][0], q[1] - p[i][1]));
+  let want = lens.reduce((a, b) => a + b, 0) * t;
+  for (let i = 0; i < lens.length; i++) {
+    if (want <= lens[i] || i === lens.length - 1) { const u = lens[i] ? Math.min(1, want / lens[i]) : 0; return [p[i][0] + (p[i + 1][0] - p[i][0]) * u, p[i][1] + (p[i + 1][1] - p[i][1]) * u]; }
+    want -= lens[i];
+  }
+  return p[0];
+};
 
 /** The two ways a line can touch the step being looked at: it comes in (teal, how you get there) or goes out (brown, where it leads). */
 export type Way = "in" | "out";
