@@ -683,7 +683,9 @@ fn set_settings(settings: State<'_, backup::SettingsStore>, value: backup::Setti
     settings.set(value)
 }
 
+/// Kona's data folder: `%APPDATA%\Kona`. For screenshots and tests, `KONA_DATA_DIR` names another folder instead, so a throwaway copy of Kona can run with its own projects and never touch yours.
 pub(crate) fn kona_base(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    if let Some(dir) = std::env::var_os("KONA_DATA_DIR").filter(|d| !d.is_empty()) { return Ok(std::path::PathBuf::from(dir)); }
     app.path().app_data_dir().ok().and_then(|p| p.parent().map(|d| d.join("Kona"))).ok_or_else(|| "no app data folder".to_string())
 }
 
@@ -1100,7 +1102,7 @@ pub fn run() {
         // the window opens full screen (placed in `setup` below); after that Windows decides its size, so snapping to a side or a corner works
         .setup(|app| {
             // %APPDATA%\Kona\kona.db (the plan's place for the app's own data)
-            let base = app.path().app_data_dir().ok().and_then(|p| p.parent().map(|d| d.join("Kona"))).ok_or("no app data folder")?;
+            let base = kona_base(app.handle())?;
             let ledger = ledger::Ledger::open(&base.join("kona.db")).map_err(|e| format!("could not open the cost ledger: {e}"))?;
             let tracker = std::sync::Arc::new(leftovers::Tracker::new(&base));
             app.manage(tracker.clone());
