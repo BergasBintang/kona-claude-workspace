@@ -5,6 +5,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { loadBrain, saveNote, wantedList, wantedRemove, type BrainData, type Project, type Wanted } from "../../lib/api";
 import { Brain as Engine } from "../../lib/brain/engine.ts";
 import { starterNotes } from "../../lib/brain/starter.ts";
+import { noteIsGone } from "../../lib/brain/gone.ts";
 import { autoNoteOn, setAutoNote } from "../../lib/brain/summary.ts";
 import { setFrontLine, type Layer, type RawNote } from "../../lib/brain/parse.ts";
 import { Button, Glyph } from "../ui";
@@ -77,7 +78,7 @@ export function BrainPlace({ project, tab, onTab, onAsk }: { project: Project; t
     return () => clearInterval(t);
   }, [pageActive, project.id]);
   // the open note was removed from outside (by a session or another window): go back to the list instead of showing an empty editor
-  useEffect(() => { if (data && open && open !== "" && !data.notes.some((n) => n.id === open)) { setOpen(null); setNotice("That note was removed."); } }, [data, open]);
+  useEffect(() => { if (data && noteIsGone(open, [data.notes, starterNotes])) { setOpen(null); setNotice("That note was removed."); } }, [data, open]);
   useEffect(() => { if (!notice) return; const t = setTimeout(() => setNotice(null), 9000); return () => clearTimeout(t); }, [notice]);
 
   const raw = useMemo<RawNote[]>(() => [...(data?.notes ?? []).map((n) => ({ ...n, layer: n.layer as Layer })), ...starterNotes], [data]);

@@ -2,6 +2,15 @@
 
 Newest first. How versions are named: `docs/VERSIONING.md`.
 
+## 0.55.1, 2026-12-03
+
+Starter notes open again from the Brain.
+
+- **The fix.** Opening a starter note (from the Map's "Open the note" or from the Notes list) showed "That note was removed." and went back to the list. The check that notices a deleted note looked only at the notes saved in the project's folder, and starter notes ship inside the program and are never saved there. It was there from 0.52.0 to 0.55.0, in every project. Workers were not affected: they read the starter notes through the core's own list.
+- **A test.** The rule is now a small function (`gone.ts`) with a test that uses the real starter files, so a new place notes come from cannot be forgotten without a failing test (lesson 54).
+- **Proof.** All 439 tests passed. In the dev window, in a throwaway project with no notes of its own: a starter note picked in the Notes list stayed open past the three-second re-read, and the Map's "Open the note" opened its note. The throwaway project and its folder were removed.
+- **Not checked.** The installed program (only the dev window was run). Ask, Report and the links inside a note go through the same check but were not clicked.
+
 ## 0.55.0, 2026-12-03
 
 The Worker page of Settings now belongs to the open project, and closing Kona asks first while a conversation is open.
