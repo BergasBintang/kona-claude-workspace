@@ -132,6 +132,12 @@ export type HourRow = { folder: string | null; hour: string; cost: number };
 export const costHours = (sinceDay: string) => invoke<HourRow[]>("cost_hours", { sinceDay });
 export const listRoles = () => invoke<Role[]>("list_roles");
 export const saveRole = (id: string, profile: RoleProfile) => invoke<Role>("save_role", { id, profile });
+/** What one project changes on a person (decision 121): a field left out follows the person's own setting. */
+export type RoleOverride = { model?: string; mode?: string; effort?: string; own_copy?: boolean; persona?: string; brief?: string; voice?: VoiceSettings };
+export const workerOverrides = (folder: string) => invoke<Record<string, RoleOverride>>("worker_overrides", { folder });
+export const saveWorkerOverride = (folder: string, roleId: string, over: RoleOverride) => invoke<Record<string, RoleOverride>>("save_worker_override", { folder, roleId, over });
+/** the person as a project sees them: their own setting with the project's changes laid over it */
+export const withOverride = (r: Role, o?: RoleOverride): Role => (o ? { ...r, ...(o.model !== undefined && { model: o.model }), ...(o.mode !== undefined && { mode: o.mode }), ...(o.effort !== undefined && { effort: o.effort }), ...(o.own_copy !== undefined && { own_copy: o.own_copy }), ...(o.persona !== undefined && { persona: o.persona }), ...(o.brief && { brief: o.brief }), ...(o.voice && { voice: o.voice }) } : r);
 export const resetRole = (id: string) => invoke<Role>("reset_role", { id });
 export type Step = { id: string; title: string; role: string; after: string[]; note: string };
 export type Workflow = { id: string; name: string; about: string; steps: Step[]; starter?: boolean };

@@ -81,9 +81,14 @@ fn check_launch(mode: &str, model: &str, resume: Option<&str>) -> Result<(), Str
 #[tauri::command]
 async fn start_session(app: AppHandle, sessions: State<'_, Sessions>, roles: State<'_, Roles>, accounts: State<'_, Accounts>, voice: State<'_, Voice>, projects: State<'_, Projects>, folder: String, role_id: Option<String>, account_id: Option<String>, use_voice: bool, ticket_id: Option<String>, brain_digest: Option<String>, servers: State<'_, ssh::Servers>, model: String, mode: String, resume: Option<String>, start_anyway: Option<bool>) -> Result<String, String> {
     let role = match role_id {
-        Some(id) => Some(roles.get(&id).ok_or("That role does not exist any more")?),
+        Some(id) => {
+            // the person as this project sees them (decision 121): the project's changes to model, permissions, effort and where they work are laid over their own setting
+            let r = roles.get(&id).ok_or("That role does not exist any more")?;
+            Some(roles::with_override(r, roles::load_overrides(std::path::Path::new(&folder)).get(&id)))
+        }
         None => None,
     };
+    let (model, mode) = match &role { Some(r) => (r.model.clone(), r.mode.clone()), None => (model, mode) };
     let account = match account_id {
         Some(id) => Some(accounts.get(&id).ok_or("That account does not exist any more")?),
         None => None,
@@ -894,6 +899,17 @@ fn save_role_kit(roles: State<'_, Roles>, projects: State<'_, Projects>, folder:
     skills::save_kit_keeping_mcp(&project_folder(&projects, &folder)?, &role_id, kit)
 }
 
+/// What this project changes on each person (decision 121).
+#[tauri::command]
+fn worker_overrides(projects: State<'_, Projects>, folder: String) -> Result<std::collections::HashMap<String, roles::Override>, String> {
+    Ok(roles::load_overrides(&project_folder(&projects, &folder)?))
+}
+
+#[tauri::command]
+fn save_worker_override(projects: State<'_, Projects>, folder: String, role_id: String, over: roles::Override) -> Result<std::collections::HashMap<String, roles::Override>, String> {
+    roles::save_override(&project_folder(&projects, &folder)?, &role_id, over)
+}
+
 /// Every tool connector (MCP server) Kona knows, as this project sees it: on or off here, and who may use it (decision 102). Looking also adds what the project and the account have to Kona's list.
 #[tauri::command]
 fn mcp_catalog(app: AppHandle, accounts: State<'_, Accounts>, projects: State<'_, Projects>, account_id: Option<String>, folder: String) -> Result<Vec<connectors::McpRow>, String> {
@@ -1089,6 +1105,22 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        // closing the window ends every open conversation (a Windows job does it, so nothing is left running unseen): ask first while any is open
+        .on_window_event(|window, event| {
+            use std::sync::atomic::{AtomicBool, Ordering};
+            use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+            static ASKING: AtomicBool = AtomicBool::new(false);
+            let tauri::WindowEvent::CloseRequested { api, .. } = event else { return };
+            let open = window.app_handle().try_state::<Sessions>().map(|s| s.running().len()).unwrap_or(0);
+            if open == 0 { return; }
+            api.prevent_close();
+            if ASKING.swap(true, Ordering::SeqCst) { return; } // one question at a time, however often the button is pressed
+            let w = window.clone();
+            let text = format!("{} open. Closing Kona ends {}. A conversation that is only waiting can be picked up again from Earlier, but a reply that is still being written is lost.", if open == 1 { "1 conversation is".to_string() } else { format!("{open} conversations are") }, if open == 1 { "it" } else { "them" });
+            window.app_handle().dialog().message(text).title("Close Kona?").kind(MessageDialogKind::Warning)
+                .buttons(MessageDialogButtons::OkCancelCustom("Close anyway".into(), "Keep Kona open".into()))
+                .show(move |close| { ASKING.store(false, Ordering::SeqCst); if close { let _ = w.destroy(); } });
+        })
         // the mockup pages are served by mock.rs from `.kona/mockups/<card>/`, read only, each answer sandboxed by its own policy header
         .register_asynchronous_uri_scheme_protocol("mock", |ctx, request, responder| {
             let app = ctx.app_handle().clone();
@@ -1167,7 +1199,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![cost_hours, read_skill_files, save_skill_folder, default_role_kit, apply_default_tree, check_claude, save_tool, delete_tool, read_skill, write_skill, delete_skill, start_session, send_message, answer_permission, interrupt_session, stop_session, list_projects, add_project, remove_project, set_project_group, set_project_sessions, rename_project, cost_rows, set_project_account, get_settings, set_settings, backup_now, list_backups, delete_backup, earlier_sessions, ssh_list, ssh_save, ssh_remove, ssh_fingerprints, ssh_key_state, session_transcript, write_note_with_haiku, office_say, mockup_ticket_draft, note_check, link_suggest, brain_load, brain_save, brain_delete, brain_wanted, brain_wanted_add, brain_wanted_remove, leftovers, leftover_stop, leftover_ignore, session_temp, session_temp_clean, worktree_status, worktree_overview, worktree_merge, worktree_remove, list_tickets, create_ticket, update_ticket, remove_ticket, get_persona, save_persona, persona_prompt, default_persona, list_tools, check_tools, project_hints, list_roles, save_role, reset_role, skill_catalog, computer_skills, import_skill, skill_folder, role_kits, save_role_kit, mcp_catalog, mcp_status_save, mcp_set_on, mcp_set_roles, mcp_remove, workflow_list, workflow_save, workflow_delete, run_list, run_save, run_delete, office_map_load, office_map_save, office_map_reset, workflow_start, list_accounts, add_account, rename_account, remove_account, account_status, sign_in_account, list_dir, git_marks, read_file, mock_base, mock_cards, mock_files, project_claim, project_release, projects_taken, live_base, live_status, live_start, live_stop, live_data, live_delete_data, live_accounts, journey_markers, journey_check, brain_chat, mock_page_text, terminal::term_open, terminal::term_write, terminal::term_resize, terminal::term_close, terminal::term_close_all, terminal::term_buttons_load, terminal::term_buttons_save])
+        .invoke_handler(tauri::generate_handler![cost_hours, read_skill_files, save_skill_folder, default_role_kit, apply_default_tree, check_claude, save_tool, delete_tool, read_skill, write_skill, delete_skill, start_session, send_message, answer_permission, interrupt_session, stop_session, list_projects, add_project, remove_project, set_project_group, set_project_sessions, rename_project, cost_rows, set_project_account, get_settings, set_settings, backup_now, list_backups, delete_backup, earlier_sessions, ssh_list, ssh_save, ssh_remove, ssh_fingerprints, ssh_key_state, session_transcript, write_note_with_haiku, office_say, mockup_ticket_draft, note_check, link_suggest, brain_load, brain_save, brain_delete, brain_wanted, brain_wanted_add, brain_wanted_remove, leftovers, leftover_stop, leftover_ignore, session_temp, session_temp_clean, worktree_status, worktree_overview, worktree_merge, worktree_remove, list_tickets, create_ticket, update_ticket, remove_ticket, get_persona, save_persona, persona_prompt, default_persona, list_tools, check_tools, project_hints, list_roles, save_role, reset_role, skill_catalog, computer_skills, import_skill, skill_folder, role_kits, save_role_kit, worker_overrides, save_worker_override, mcp_catalog, mcp_status_save, mcp_set_on, mcp_set_roles, mcp_remove, workflow_list, workflow_save, workflow_delete, run_list, run_save, run_delete, office_map_load, office_map_save, office_map_reset, workflow_start, list_accounts, add_account, rename_account, remove_account, account_status, sign_in_account, list_dir, git_marks, read_file, mock_base, mock_cards, mock_files, project_claim, project_release, projects_taken, live_base, live_status, live_start, live_stop, live_data, live_delete_data, live_accounts, journey_markers, journey_check, brain_chat, mock_page_text, terminal::term_open, terminal::term_write, terminal::term_resize, terminal::term_close, terminal::term_close_all, terminal::term_buttons_load, terminal::term_buttons_save])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         // a Live mockup's program never outlives Kona

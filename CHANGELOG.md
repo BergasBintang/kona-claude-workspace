@@ -2,6 +2,17 @@
 
 Newest first. How versions are named: `docs/VERSIONING.md`.
 
+## 0.55.0, 2026-12-03
+
+The Worker page of Settings now belongs to the open project, and closing Kona asks first while a conversation is open.
+
+- **Workers per project (decision 121).** The model, effort, permissions and where a person works (the table), and their tone, job and voice (Edit tone and job), are now kept for the open project only, in `.kona/worker-settings.json` in that project's folder. A person who was not changed in a project follows their own setting, which is what a new project starts with. A changed row says "Changed here" and has Put back. A conversation in the project uses the project's version, including the ticket's own-copy choice.
+- **Save for this project or for every project.** Edit tone and job has Save for [project], Save for every project (changes the person's own text; a project that changed its own keeps it) and Put back.
+- **Closing asks first.** Closing the window while a conversation is open asks "Close Kona?" with Close anyway and Keep Kona open. Closing still ends every open conversation; one that is only waiting can be picked up again from Earlier, but a reply being written is lost.
+- **No reload in the installed program.** Ctrl+R, Ctrl+Shift+R, F5 and the right-click menu (it has Refresh) are off in the installed program, because a reload makes the page forget the conversations still running behind it. The developer's window keeps them. The right-click menu still works in text boxes.
+- **Proof.** `tests/worker-project-proof.mjs` (no model calls, two throwaway projects in the real config, removed again): 17 of 17 passed in the dev window.
+- **Not checked.** The close prompt itself was not seen (the permission check refused the command that clicks the pop-up). Ctrl+R off was not tried (it is on in the dev window). Save for [project] and Put back in the dialog were only tested through the backend. The team list every conversation is given still shows each person's own job text. A page that reloads for another reason (a crash) still orphans running conversations; removing a project does not stop its conversations.
+
 ## 0.54.1, 2026-12-03
 
 A long dialog no longer pushes its buttons off the screen, a line that goes back on the Flow page is drawn in full, and workers are told they can raise a ticket that comes back to their own.

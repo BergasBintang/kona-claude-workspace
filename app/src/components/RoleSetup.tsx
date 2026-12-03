@@ -1,7 +1,7 @@
-// The tone, the job and the voice of a person (decisions 50, 51 and 63), the same in every project. It opens from the Worker page of Settings (decision 110), where the model, the permissions and
+// The tone, the job and the voice of a person (decisions 50, 51 and 63). Save keeps them for the open project only (decision 121); Save for every project changes the person's own text, which a project follows until it has its own. It opens from the Worker page of Settings (decision 110), where the model, the permissions and
 // where they work are chosen in the table. What a person may use IN A PROJECT (skills, connectors, tools) has tabs of its own: Skills and Tools. A change here is kept with Save and used by the next conversation.
 import { useState } from "react";
-import { type VoiceSettings, resetRole, roleLabel, saveRole, type Role } from "../lib/api";
+import { type VoiceSettings, roleLabel, type Role } from "../lib/api";
 import { Button } from "./ui";
 import { Help } from "./Help";
 import { useErrorToast } from "../lib/toast";
@@ -24,14 +24,14 @@ function Choice({ label, value, options, onChange, help }: { label: string; valu
   );
 }
 
-export function RoleSetup({ role, onSaved }: { role: Role; onSaved: (r: Role) => void }) {
+export type Text = { persona: string; brief: string; voice: VoiceSettings };
+export function RoleSetup({ role, projectName, changedHere, onSaveHere, onSaveAll, onPutBack }: { role: Role; projectName: string; changedHere: boolean; onSaveHere: (t: Text) => Promise<Role>; onSaveAll: (t: Text) => Promise<Role>; onPutBack: () => Promise<Role> }) {
   const [persona, setPersona] = useState(role.persona ?? "");
   const [voice, setVoice] = useState<VoiceSettings>(role.voice);
   const [brief, setBrief] = useState(role.brief);
   const [error, setError] = useState<string | null>(null);
   useErrorToast(error);
   const [busy, setBusy] = useState(false);
-  const [confirmReset, setConfirmReset] = useState(false);
   const [saved, setSaved] = useState(false);
   const words = persona.trim() ? persona.trim().split(/\s+/).length : 0;
   const who = role.person || "this person";
@@ -39,23 +39,18 @@ export function RoleSetup({ role, onSaved }: { role: Role; onSaved: (r: Role) =>
   const finish = async (work: () => Promise<Role>) => {
     setBusy(true); setError(null); setSaved(false);
     try {
-      const out = await work(); onSaved(out);
-      setSaved(true); setConfirmReset(false); setPersona(out.persona ?? ""); setVoice(out.voice); setBrief(out.brief);
+      const out = await work();
+      setSaved(true); setPersona(out.persona ?? ""); setVoice(out.voice); setBrief(out.brief);
     } catch (e) { setError(String(e)); }
     setBusy(false);
   };
-  const save = () => finish(() => saveRole(role.id, { persona, brief, model: role.model, mode: role.mode, voice, own_copy: !!role.own_copy }));
-  const reset = () => {
-    if (!confirmReset) { setConfirmReset(true); return; }
-    void finish(() => resetRole(role.id));
-  };
-
+  const text = { persona, brief, voice };
   return (
     <div aria-label={`Set up ${roleLabel(role)}`} className="@container flex min-h-0 w-full flex-1 flex-col gap-5 overflow-y-auto px-8 py-6">
       <section className="flex flex-col gap-4" aria-label="The role">
         <div className="flex items-center gap-2">
-          <h2 className="m-0 text-[18px] leading-6 font-bold">{role.person || role.name} in every project</h2>
-          <Help title="Tone, job and voice"><p className="m-0">This is the same in every project. Every conversation with {role.person || role.name} begins with exactly this. What {who} may use in a project is on the Skills and Tools tabs.</p></Help>
+          <h2 className="m-0 text-[18px] leading-6 font-bold">{role.person || role.name} in {projectName}</h2>
+          <Help title="Tone, job and voice"><p className="m-0">Save keeps this for {projectName} only; other projects keep theirs. Save for every project changes the person's own text instead: every project that has not changed it here follows it. Every conversation with {role.person || role.name} begins with exactly this. What {who} may use in a project is on the Skills and Tools tabs.</p></Help>
         </div>
         <div className="grid grid-cols-1 items-start gap-x-10 gap-y-5 @3xl:grid-cols-2">
           <div className="flex flex-col gap-4">
@@ -95,10 +90,11 @@ export function RoleSetup({ role, onSaved }: { role: Role; onSaved: (r: Role) =>
       </section>
 
       <div className="flex flex-wrap items-center gap-3">
-        <Button onClick={() => void save()} disabled={busy}>Save</Button>
+        <Button onClick={() => void finish(() => onSaveHere(text))} disabled={busy}>Save for {projectName}</Button>
+        <Button variant="ghost" onClick={() => void finish(() => onSaveAll(text))} disabled={busy}>Save for every project</Button>
         {saved && <span role="status" className="text-[14px] leading-5 text-text-secondary">Saved. It is used by the next conversation.</span>}
         <span className="flex-1" />
-        <Button variant={confirmReset ? "danger" : "ghost"} small onClick={reset} disabled={busy}>{confirmReset ? "Yes, reset" : "Reset role"}</Button><Help title="Reset role"><p className="m-0">Puts the personality, the job, the voice, the model, the permissions and where they work back to the starting setup. The skills, connectors and tools of {who} in each project are not touched.</p></Help>
+        {changedHere && <><Button variant="ghost" small onClick={() => void finish(onPutBack)} disabled={busy}>Put back</Button><Help title="Put back"><p className="m-0">Takes the tone, the job and the voice that {projectName} changed off {who} again, so they follow their own text here. Nothing else is touched.</p></Help></>}
       </div>
     </div>
   );

@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getVersion } from "@tauri-apps/api/app";
 import { effortProblem, initialState, loadPlans, reducer, savePlans, type Session } from "./lib/sessions";
-import { PLAIN_LINES, leftoverOverview, listAccounts, roleLabel, listProjects, accountStatus, getPersona, listRoles, roleKits, samePlace, type Account, type AddResult, type Project, type Persona, type LeftoverOverview, type Role, type RoleKit, type TicketView } from "./lib/api";
+import { PLAIN_LINES, leftoverOverview, listAccounts, roleLabel, listProjects, accountStatus, getPersona, listRoles, roleKits, workerOverrides, withOverride, type RoleOverride, samePlace, type Account, type AddResult, type Project, type Persona, type LeftoverOverview, type Role, type RoleKit, type TicketView } from "./lib/api";
 import { TopBar } from "./components/TopBar";
 import { PLACES, type Place } from "./lib/places";
 import { Office } from "./components/Office";
@@ -63,7 +63,8 @@ export default function App() {
   if (import.meta.env.DEV) (window as unknown as { __konaDispatch: typeof dispatch }).__konaDispatch = dispatch; // for the test drivers in the dev window only
   const [projects, setProjects] = useState<Project[] | null>(null);
   const [projectId, setProjectId] = useState<string | null>(remembered("kona.project"));
-  const [roles, setRoles] = useState<Role[]>([]);
+  const [baseRoles, setRoles] = useState<Role[]>([]); // each person's own setting; `roles` below is the same people as the open project sees them (decision 121)
+  const [overrides, setOverrides] = useState<{ folder: string; all: Record<string, RoleOverride> }>({ folder: "", all: {} });
   const [persona, setPersona] = useState<Persona | null>(null);
   const [lo, setLo] = useState<LeftoverOverview>({ items: [], sessions: [] }); // what sessions started and left behind
   const [accounts, setAccounts] = useState<Account[]>([]);
@@ -107,8 +108,8 @@ export default function App() {
   const [editing, setEditing] = useState(false); // the Edit the office screen
   const [version, setVersion] = useState("");
   // the latest of these, for the listener below (it is set up once, so it cannot read them from the render)
-  const live = useRef({ state, projects, roles });
-  live.current = { state, projects, roles };
+  const live = useRef({ state, projects, roles: baseRoles });
+  live.current = { state, projects, roles: baseRoles };
   const noting = useRef(new Set<string>());
   const [earlier, setEarlier] = useState<Earlier[]>([]); // sessions Claude Code saved earlier, for History
   const [earlierTotal, setEarlierTotal] = useState(0); // how many conversations this person has in this project in all (History shows the newest ones, 30 at a time)
@@ -123,10 +124,16 @@ export default function App() {
       else if (e.key === "=" || e.key === "+") { e.preventDefault(); stepZoom(1); }
       else if (e.key === "0") { e.preventDefault(); stepZoom(0); }
     };
+    // a reload (Ctrl+R, Ctrl+Shift+R, F5) makes the page forget the conversations that are still running behind it: kept for the developer's window only
+    const noReload = (e: KeyboardEvent) => { if (!import.meta.env.DEV && (e.key === "F5" || (e.ctrlKey && e.key.toLowerCase() === "r"))) e.preventDefault(); };
+    window.addEventListener("keydown", noReload);
+    // the page's own right-click menu has a Refresh in it: left out of the installed app except where text is edited (copy and paste)
+    const noMenu = (e: MouseEvent) => { if (!import.meta.env.DEV && !(e.target instanceof HTMLElement && e.target.closest("input, textarea, [contenteditable]"))) e.preventDefault(); };
+    window.addEventListener("contextmenu", noMenu);
     const stay = () => { if (window.scrollX || window.scrollY) window.scrollTo(0, 0); };
     window.addEventListener("keydown", keys);
     window.addEventListener("scroll", stay);
-    return () => { window.removeEventListener("keydown", keys); window.removeEventListener("scroll", stay); };
+    return () => { window.removeEventListener("keydown", noReload); window.removeEventListener("contextmenu", noMenu); window.removeEventListener("keydown", keys); window.removeEventListener("scroll", stay); };
   }, []);
 
   // a few seconds after start, look for a newer version (if the owner has not turned that off); offline or a failure stays quiet
@@ -191,6 +198,10 @@ export default function App() {
   };
 
   const project = useMemo(() => projects?.find((p) => p.id === projectId) ?? projects?.[0] ?? null, [projects, projectId]);
+  const folderHere = project?.folder ?? "";
+  useEffect(() => { if (!folderHere) return; let on = true; workerOverrides(folderHere).then((all) => on && setOverrides({ folder: folderHere, all })).catch(() => on && setOverrides({ folder: folderHere, all: {} })); return () => { on = false; }; }, [folderHere, syncRoles]);
+  const roles = useMemo(() => { const mine = overrides.folder === folderHere ? overrides.all : {}; return baseRoles.map((r) => withOverride(r, mine[r.id])); }, [baseRoles, overrides, folderHere]);
+  live.current = { state, projects, roles };
   // the skills that come with Kona and this project does not have yet: the new ones among them are counted on the Skills tab of every person (decision 114)
   const [builtinSkills, setBuiltinSkills] = useState<string[] | null>(null);
   useEffect(() => {
@@ -556,7 +567,7 @@ export default function App() {
     switch (which) {
       case "files": return <Files project={project} target={fileTarget} onUsed={() => setFileTarget(null)} />;
       case "mockups": return <Mockups project={project} send={{ designer: roles.find((r) => r.id === "design")?.person || "the designer", draft: draftMockupTicket, start: startTicket }} />;
-      case "settings": if (settingsTab === "worker") return <WorkerSettings roles={roles} onSaved={(saved) => setRoles((all) => all.map((r) => (r.id === saved.id ? saved : r)))} />;
+      case "settings": if (settingsTab === "worker") return <WorkerSettings roles={roles} base={baseRoles} overrides={overrides.folder === folderHere ? overrides.all : {}} folder={folderHere} projectName={project?.name ?? ""} onOverrides={(all) => setOverrides({ folder: folderHere, all })} onSaved={(saved) => setRoles((all) => all.map((r) => (r.id === saved.id ? saved : r)))} />;
         return <ProjectSettings project={project} accounts={accounts} groups={groupNames(projects)} runningHere={state.order.filter((id) => state.sessions[id].run !== "ended" && samePlace(state.sessions[id].folder, project.folder)).length}
         onProject={(next) => setProjects((cur) => (cur ?? []).map((p) => (p.id === next.id ? next : p)))}
         onRemoved={(id) => { setProjects((cur) => (cur ?? []).filter((p) => p.id !== id)); setProjectId(null); remember("kona.project", ""); setPlace("office"); setPerson(null); setWelcomeView("home"); setGreeted(false); }} />;

@@ -84,6 +84,80 @@ pub struct Profile {
     pub effort: Option<String>,
 }
 
+/// What one project changes on one person (decision 121): model, effort, permissions and where they work, for that project only. A field left out follows the person's own setting.
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq, Debug)]
+pub struct Override {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own_copy: Option<bool>,
+    /// the tone, the job and the voice, for this project only
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persona: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brief: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice: Option<VoiceSettings>,
+}
+
+impl Override {
+    fn is_empty(&self) -> bool { self.model.is_none() && self.mode.is_none() && self.effort.is_none() && self.own_copy.is_none() && self.persona.is_none() && self.brief.is_none() && self.voice.is_none() }
+}
+
+fn overrides_file(folder: &Path) -> PathBuf {
+    folder.join(".kona").join("worker-settings.json")
+}
+
+pub fn load_overrides(folder: &Path) -> HashMap<String, Override> {
+    fs::read_to_string(overrides_file(folder)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+/// The person as this project sees them: their own setting with the project's changes laid over it.
+pub fn with_override(mut r: Role, o: Option<&Override>) -> Role {
+    if let Some(o) = o {
+        if let Some(m) = o.model.as_ref().filter(|m| model_ok(m)) { r.model = m.clone(); }
+        if let Some(m) = o.mode.as_ref().filter(|m| MODES.contains(&m.as_str())) { r.mode = m.clone(); }
+        if let Some(e) = o.effort.as_ref().filter(|e| e.is_empty() || EFFORTS.contains(&e.as_str())) { r.effort = e.clone(); }
+        if let Some(c) = o.own_copy { r.own_copy = c; }
+        if let Some(p) = &o.persona { r.persona = p.clone(); }
+        if let Some(b) = o.brief.as_ref().filter(|b| !b.trim().is_empty()) { r.brief = b.clone(); }
+        if let Some(v) = &o.voice { r.voice = v.clone(); }
+    }
+    r
+}
+
+/// Keep what this project changes on one person; a change with nothing in it removes the entry, so the person follows their own setting again.
+pub fn save_override(folder: &Path, role_id: &str, mut o: Override) -> Result<HashMap<String, Override>, String> {
+    if !starting_roles().iter().any(|r| r.id == role_id) { return Err("That role does not exist".into()); }
+    if let Some(m) = &o.model { if !model_ok(m) { return Err("That is not a model name Claude Code can take".into()); } }
+    if let Some(m) = &o.mode { if !MODES.contains(&m.as_str()) { return Err("That permission mode is not one Kona offers".into()); } }
+    if let Some(e) = &o.effort { if !e.is_empty() && !EFFORTS.contains(&e.as_str()) { return Err("Effort is one of: low, medium, high, xhigh, max".into()); } }
+    if let Some(b) = &o.brief { if b.trim().is_empty() || b.chars().count() > 3000 { return Err("The brief must be there and no longer than 3000 letters".into()); } o.brief = Some(b.trim().to_string()); }
+    if let Some(p) = &o.persona { if p.chars().count() > 1500 { return Err("The personality may be at most 1500 letters".into()); } o.persona = Some(p.trim().to_string()); }
+    if let Some(v) = &o.voice {
+        if !["terse", "normal", "detailed"].contains(&v.verbosity.as_str()) { return Err("That length is not one Kona offers".into()); }
+        if !["none", "light"].contains(&v.humor.as_str()) { return Err("That kind of humor is not one Kona offers".into()); }
+        if v.language.trim().is_empty() || v.language.chars().count() > 40 { return Err("Say which language, in at most 40 letters".into()); }
+        if v.address.chars().count() > 40 { return Err("What it calls you may be at most 40 letters".into()); }
+        o.voice = Some(VoiceSettings { language: v.language.trim().to_string(), address: v.address.trim().to_string(), ..v.clone() });
+    }
+    let mut all = load_overrides(folder);
+    if o.is_empty() { all.remove(role_id); } else { all.insert(role_id.to_string(), o); }
+    let file = overrides_file(folder);
+    if let Some(d) = file.parent() { fs::create_dir_all(d).map_err(|e| e.to_string())?; }
+    let tmp = file.with_extension("json.tmp");
+    fs::write(&tmp, serde_json::to_string_pretty(&all).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    fs::rename(&tmp, &file).map_err(|e| e.to_string())?;
+    Ok(all)
+}
+
+/// The permission modes Kona offers
+pub const MODES: [&str; 4] = ["plan", "default", "acceptEdits", "auto"];
+
 /// A skill or connector name that is safe to use as a folder name and as a word on a command line.
 pub fn clean_name(s: &str) -> bool {
     !s.is_empty() && s.len() <= 80 && !s.starts_with('.') && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
@@ -292,6 +366,25 @@ mod tests {
         p.voice.as_mut().unwrap().verbosity = "loud".into();
         assert!(roles.save("qa", p).is_err(), "a length that Kona does not offer is refused");
         assert_eq!(roles.reset("qa").unwrap().voice, kit.voice, "reset brings the starting voice back");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_project_can_change_a_person_for_itself_only_and_an_empty_change_goes_back_to_their_own() {
+        let dir = std::env::temp_dir().join(format!("kona-roles-override-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let kit = starting_roles().into_iter().find(|r| r.id == "qa").unwrap();
+        let o = Override { model: Some("opus".into()), effort: Some("high".into()), own_copy: Some(true), mode: None, persona: Some("Blunt".into()), brief: Some("Only test the login.".into()), voice: None };
+        let all = save_override(&dir, "qa", o.clone()).unwrap();
+        let here = with_override(kit.clone(), all.get("qa"));
+        assert_eq!((here.model.as_str(), here.effort.as_str(), here.own_copy, here.mode.as_str()), ("opus", "high", true, kit.mode.as_str()));
+        assert_eq!((here.persona.as_str(), here.brief.as_str()), ("Blunt", "Only test the login."));
+        assert!(save_override(&dir, "qa", Override { brief: Some("  ".into()), ..Default::default() }).is_err(), "an empty job is refused");
+        assert_eq!(load_overrides(&dir).get("qa"), Some(&o), "kept for the next start");
+        assert!(load_overrides(&dir.join("other")).is_empty(), "another project is not touched");
+        assert!(save_override(&dir, "qa", Override { model: Some("--help".into()), ..Default::default() }).is_err());
+        assert!(save_override(&dir, "nobody", o).is_err());
+        assert!(save_override(&dir, "qa", Override::default()).unwrap().is_empty(), "nothing left: follows the person again");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
