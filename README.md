@@ -7,7 +7,7 @@
 **A desktop workspace for [Claude Code](https://claude.com/claude-code).**<br>
 Give each Claude session a job and a name, watch them work in a small pixel-art office, and keep tickets, notes and costs in one window.
 
-[![Version](https://img.shields.io/badge/version-0.54.0-1f6f5e)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.54.1-1f6f5e)](CHANGELOG.md)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-4a4036)](#install)
 [![Built with](https://img.shields.io/badge/built%20with-Tauri%202%20%C2%B7%20Rust%20%C2%B7%20React-c9a14a)](app/)
 [![License](https://img.shields.io/badge/license-MIT-1f6f5e)](LICENSE)

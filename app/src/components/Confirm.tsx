@@ -25,10 +25,11 @@ export function Confirm({ title, children, confirmLabel, cancelLabel = "Cancel",
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-6" onMouseDown={(e) => { if (e.target === e.currentTarget) onCancel(); }}>
       <div ref={box} role="dialog" aria-modal="true" aria-label={title} onKeyDown={onKey}
-        className="flex w-full max-w-[520px] flex-col gap-4 px-card px-shadow p-3">
-        <h2 className="m-0 text-[20px] leading-7 font-bold">{title}</h2>
-        <div className="flex flex-col gap-3 text-[15px] leading-6 text-text-secondary">{children}</div>
-        <div className="flex justify-end gap-3 pt-1">
+        className="flex max-h-full w-full max-w-[520px] flex-col gap-4 px-card px-shadow p-3">
+        <h2 className="m-0 shrink-0 text-[20px] leading-7 font-bold">{title}</h2>
+        {/* long content scrolls here, so the title and the buttons are always on screen */}
+        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto text-[15px] leading-6 text-text-secondary">{children}</div>
+        <div className="flex shrink-0 justify-end gap-3 pt-1">
           <Button ref={cancel} variant="quiet" onClick={onCancel}>{cancelLabel}</Button>
           {!noConfirm && <Button variant={danger ? "danger" : "primary"} onClick={onConfirm} disabled={disabled || busy}>{busy ? "Working…" : confirmLabel}</Button>}
         </div>

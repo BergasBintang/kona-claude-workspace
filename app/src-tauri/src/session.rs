@@ -98,7 +98,7 @@ pub fn team_prompt(team: &[Role], me: Option<&str>) -> Option<String> {
         let job = job_line(&r.brief);
         out.push(format!("- {name}{}{}", if me == Some(r.id.as_str()) { " (you)" } else { "" }, if job.is_empty() { String::new() } else { format!(": {job}") }));
     }
-    out.push("Work that belongs to someone else goes to them as a ticket (create_ticket, with their name or job in role), not into your own work.".into());
+    out.push("Work that belongs to someone else goes to them as a ticket (create_ticket, with their name or job in role), not into your own work. If your own ticket cannot be finished until someone else does a part, raise that ticket with hands_off_to set to your own ticket number, so it comes back to you, and add the new ticket to your own ticket's hands_off_to (update_ticket). A circle is allowed.".into());
     Some(out.join("\n"))
 }
 

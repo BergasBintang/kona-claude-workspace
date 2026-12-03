@@ -57,7 +57,7 @@ export function FlowView({ tickets: every, roles, showFinished, suggested = [], 
       lanes.push({ id, top: y, height });
       y += height;
     }
-    return { edges, dashed, at, lanes, blocks, width: cx - CHAIN_GAP + 24, height: y + 8 };
+    return { edges, dashed, at, lanes, blocks, width: cx - CHAIN_GAP + 24, height: y + 8 + (edges.some((e) => at[e.to] && at[e.from] && at[e.to].x - 2 <= at[e.from].x + W + 12) ? 30 : 0) }; // room below the last row for a line that goes back
   }, [tickets, roles, suggested]);
 
   const pageActive = usePageActive();

@@ -2,6 +2,16 @@
 
 Newest first. How versions are named: `docs/VERSIONING.md`.
 
+## 0.54.1, 2026-12-03
+
+A long dialog no longer pushes its buttons off the screen, a line that goes back on the Flow page is drawn in full, and workers are told they can raise a ticket that comes back to their own.
+
+- **Long dialogs.** A confirm box stops at the height of the window: the title and the buttons stay in view and only the text in the middle scrolls. The case seen was the Stop box on Leftovers, for a program a session left running whose command was about 2,000 characters long.
+- **Flow lines that go back.** A line that goes round the bottom of the boxes, for example from a ticket back to one in a row below, was cut off at the bottom of the page. The page now has room for it.
+- **Tickets that come back (T-0050).** A worker whose ticket cannot finish without someone else's part is told it can raise that ticket with it handing back to its own ticket, and add the new ticket to its own ticket's hand-offs. A circle is allowed. Nothing happens by itself.
+- **Proof.** One short real conversation (`tests/circle-proof.mjs`): a worker raised the ticket and linked it both ways. One conversation is not a measure of how often.
+- **Not checked.** The two arrows of a circle between the same two tickets are drawn on top of each other. The Stop box was checked with a long text added to another confirm box, not with a real left-behind program.
+
 ## 0.54.0, 2026-12-03
 
 The lines on the Journey map and on the Flow page now have straight stretches with rounded corners, and the README is a proper front page.

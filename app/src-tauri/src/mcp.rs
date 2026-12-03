@@ -357,7 +357,7 @@ fn tools() -> Value {
             "done_when": {"type": "string", "description": "How the owner can tell it is finished."},
             "role": {"type": "string", "description": "Which person should do it, by name or job (for example Jiro, or Frontend). Optional."},
             "status": {"type": "string", "enum": ["backlog", "ready"]},
-            "hands_off_to": {"type": "array", "items": {"type": "string"}, "description": "Ticket numbers (T-0012) of the tickets that carry on from this one. Optional."}}, "required": ["title"]}},
+            "hands_off_to": {"type": "array", "items": {"type": "string"}, "description": "Ticket numbers (T-0012) of the tickets that carry on from this one. Optional. A ticket you raise because your own ticket cannot finish without it should hand back to your own ticket number here, so the work comes back to you (a circle is fine)."}}, "required": ["title"]}},
         {"name": "update_ticket", "description": "Change a ticket: its column (not done), its next step, a note for the history, or whether it waits on the owner. Only the fields you give are changed. A ticket that hands off to another one (hands_off_to) cannot move to review until its handoff is written (handoff): a few sentences for the next person, saying what is finished, what they must know before starting, and where to look. The next person is given it when they start.",
          "inputSchema": {"type": "object", "properties": {
             "id": {"type": "string"}, "status": status_any, "next": {"type": "string", "description": "One line: what should happen next."},
