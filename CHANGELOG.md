@@ -2,6 +2,20 @@
 
 Newest first. How versions are named: `docs/VERSIONING.md`.
 
+## 0.56.0, 2026-12-04
+
+A project's folder can be moved from inside Kona, a folder that has gone is noticed, Remove can erase what Kona keeps, the lines of the Journey and the Flow page no longer pass behind a box, and the Brain map draws a line only for the dot you pick.
+
+- **Move to another folder (decision 124).** In Project Settings, Folder. Kona moves the whole folder, with its code, its Git history and its .kona folder, into the folder you pick on the same drive. It asks first, renames the folder in one step, checks that everything arrived and that Git still knows the folder, and only then writes the new place. If anything on the way fails, the folder is put back where it was and nothing else changes. Another drive is refused with the way to do it (copy in Explorer, then Find it again).
+- **What follows the folder.** The earlier conversations and Claude Code's own notes for the project are copied to the new path, the costs move, `git worktree repair` mends Git's links to worktrees inside and outside the folder, the worktree paths in Kona's tickets are rewritten, and the entry Claude Code keeps for the project in its `.claude.json` is copied (not while Claude Code is open: the announcement says so and has Try again). A dialog shows the steps and how many are done.
+- **The old path inside your files.** Kona never edits a project's own files. It searches them for the old path (written with backslashes, forward slashes or doubled), lists the files, and gives a general prompt, with both folders, to copy to one of your people. Find it again, after you moved the folder yourself in Explorer, does the same follow-up.
+- **A folder that has gone (decision 122).** The card says Folder not found, with Find it again and Remove from Kona. Kona never forgets a project by itself.
+- **Remove asks (decision 122).** Forget only, or also erase its conversations and costs, or also (when the folder is there) its .kona folder. The project's own code is never deleted.
+- **Lines (decision 123).** On the Journey map and the Board's Flow page a line comes into the left side of a box at one place and leaves by the right, the top or the bottom, in the free strips between rows. No line passes through a box and no word of a line stands on one (ticket T-0052).
+- **Brain map.** Lines are drawn only for the dot picked or under the pointer, with an arrowhead at the note a line points to and one at each end when the link goes both ways. The side panel lists Both ways, Links to and Linked from.
+- **Proof.** 456 JS tests and 173 Rust tests passed. In the dev window, with throwaway projects: a move of a Git folder with two worktrees, a ticket and files naming the old path (refusals, a folder in use, put back when the new place cannot be saved, the steps counted on the screen, Find it again, Claude Code open and closed, Try again); the CV journey, a four-ticket Flow and a 120-step journey (no line through a box). The prompt for the worker was tried in a real conversation with a small model in a throwaway project: it changed the four files to relative paths, left an unrelated absolute path alone, did not move the folder, and said what it could not check (about $0.016).
+- **Not checked.** The installed program (the dev window, and a release-mode build searched for the dev-only switch, were used). A move of a very large folder (only small ones). Claude Code seen as "open" by the process name `claude.exe` only. No line was checked on one of the owner's own journeys.
+
 ## 0.55.1, 2026-12-03
 
 Starter notes open again from the Brain.
