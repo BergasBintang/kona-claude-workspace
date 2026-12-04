@@ -7,7 +7,7 @@ import { roleLabel, type Role, type TicketView } from "../lib/api";
 import { finishedChains, flowChains, flowEdges, flowLevels, waitingFor } from "../lib/flow";
 import { usePageActive } from "../lib/pageactive";
 import { Glyph, RoleMark, type GlyphState } from "./ui";
-import { forwardPoints, loopPoints, rounded } from "../lib/elbow";
+import { rounded, routeLines, type Boxed } from "../lib/elbow";
 import { WAY_COLOUR, WAY_WORD, type Way } from "./brain/JourneyArt";
 
 export const FLOW_MIN_ZOOM = 0.1, FLOW_MAX_ZOOM = 2;
@@ -59,6 +59,12 @@ export function FlowView({ tickets: every, roles, showFinished, suggested = [], 
     }
     return { edges, dashed, at, lanes, blocks, width: cx - CHAIN_GAP + 24, height: y + 8 + (edges.some((e) => at[e.to] && at[e.from] && at[e.to].x - 2 <= at[e.from].x + W + 12) ? 30 : 0) }; // room below the last row for a line that goes back
   }, [tickets, roles, suggested]);
+  // every line routed (see routeLines in lib/elbow.ts): it comes into its ticket on the left, and leaves by the right, the top or the bottom; one that goes back leaves from the bottom and comes in from the left
+  const routes = useMemo(() => {
+    const boxes: Boxed[] = Object.entries(lay.at).map(([id, p]) => ({ id, x: p.x, y: p.y, w: W, h: H }));
+    const byId = new Map(boxes.map((x) => [x.id, x]));
+    return routeLines(lay.edges.flatMap((e) => { const from = byId.get(e.from), to = byId.get(e.to); return from && to ? [{ key: `${e.from}>${e.to}`, from, to }] : []; }), boxes, W);
+  }, [lay]);
 
   const pageActive = usePageActive();
   const [picked, setPicked] = useState<string | null>(null); // the focused ticket: its lines stay lit while the pointer moves
@@ -147,16 +153,14 @@ export function FlowView({ tickets: every, roles, showFinished, suggested = [], 
         <svg width={lay.width} height={lay.height} className="pointer-events-none absolute inset-0 text-text-tertiary" aria-hidden="true">
           <defs>{(["in", "out"] as const).map((w) => <marker key={w} id={`flow-arrow-${w}`} viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill={WAY_COLOUR[w]} /></marker>)}<marker id="flow-arrow-s" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="var(--color-accent)" /></marker><marker id="flow-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="currentColor" /></marker></defs>
           {lay.edges.map((e) => {
-            const a = lay.at[e.from], b = lay.at[e.to];
-            if (!a || !b) return null;
-            const x1 = a.x + W, y1 = a.y + H / 2, x2 = b.x, y2 = b.y + H / 2;
-            // straight stretches with rounded corners; a ticket that is not to the right of the one before it (a loop) goes round below both
-            const line = rounded(x2 - 2 <= x1 + 12 ? loopPoints(a.x + W / 2, a.y + H, b.x + W / 2, b.y + H + 2, 22) : forwardPoints(x1, y1, x2 - 2, y2, W));
+            const routed = routes.get(`${e.from}>${e.to}`);
+            if (!routed) return null;
+            const line = rounded(routed.pts);
             const sug = lay.dashed.has(`${e.from}>${e.to}`);
             // a line of the ticket being looked at is teal when it comes in and brown when it goes out, the same two colours as the Journey page
             const touches = active !== null && (e.from === active || e.to === active);
             const way: Way | null = touches ? (e.from === active ? "out" : "in") : null;
-            return <path key={`${e.from}>${e.to}`} d={line} fill="none" stroke={way ? WAY_COLOUR[way] : sug ? "var(--color-accent)" : "currentColor"} strokeWidth={way ? 2.25 : 1.5} strokeDasharray={sug ? "7 5" : undefined} opacity={pin !== null && !touches ? 0.06 : active !== null && !touches ? 0.25 : 1} markerEnd={way ? `url(#flow-arrow-${way})` : sug ? "url(#flow-arrow-s)" : "url(#flow-arrow)"} />;
+            return <path key={`${e.from}>${e.to}`} data-edge={`${e.from}>${e.to}`} d={line} fill="none" stroke={way ? WAY_COLOUR[way] : sug ? "var(--color-accent)" : "currentColor"} strokeWidth={way ? 2.25 : 1.5} strokeDasharray={sug ? "7 5" : undefined} opacity={pin !== null && !touches ? 0.06 : active !== null && !touches ? 0.25 : 1} markerEnd={way ? `url(#flow-arrow-${way})` : sug ? "url(#flow-arrow-s)" : "url(#flow-arrow)"} />;
           })}
         </svg>
         {tickets.map((t) => {

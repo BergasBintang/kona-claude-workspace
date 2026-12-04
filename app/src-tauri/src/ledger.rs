@@ -171,6 +171,26 @@ impl Ledger {
     }
 
     /// What these sessions cost in all, in dollars (for the cost shown on a ticket).
+    /// The folders written in the ledger that are the same place as `folder` (the spelling can differ: `D:\Repo` and `d:/repo`).
+    fn spellings(conn: &Connection, folder: &str) -> Vec<String> {
+        let want = crate::projects::norm(Path::new(folder));
+        let Ok(mut st) = conn.prepare("SELECT DISTINCT folder FROM usage_turn WHERE folder IS NOT NULL") else { return vec![] };
+        let all: Vec<String> = match st.query_map([], |r| r.get::<_, String>(0)) { Ok(it) => it.filter_map(Result::ok).collect(), Err(_) => vec![] };
+        all.into_iter().filter(|f| crate::projects::norm(Path::new(f)) == want).collect()
+    }
+
+    /// A project moved: its past turns now count under the new folder. Returns how many rows changed.
+    pub fn move_folder(&self, old: &str, new: &str) -> usize {
+        let conn = self.conn.lock().unwrap();
+        Self::spellings(&conn, old).iter().map(|f| conn.execute("UPDATE usage_turn SET folder = ?1 WHERE folder = ?2", params![new, f]).unwrap_or(0)).sum()
+    }
+
+    /// A project was removed and its data erased: delete the turns recorded for its folder. Returns how many rows went.
+    pub fn erase_folder(&self, folder: &str) -> usize {
+        let conn = self.conn.lock().unwrap();
+        Self::spellings(&conn, folder).iter().map(|f| conn.execute("DELETE FROM usage_turn WHERE folder = ?1", params![f]).unwrap_or(0)).sum()
+    }
+
     pub fn cost_for_sessions(&self, ids: &[String]) -> f64 {
         let conn = self.conn.lock().unwrap();
         ids.iter().map(|id| conn.query_row("SELECT IFNULL(SUM(cost_usd), 0) FROM usage_turn WHERE session_id = ?1", params![id], |r| r.get::<_, f64>(0)).unwrap_or(0.0)).sum()
@@ -230,5 +250,24 @@ mod tests {
         assert_eq!(rows.iter().filter(|r| r.folder.as_deref() == Some("/p/two")).count(), 1);
         assert!(rows.iter().all(|r| r.hour.len() == 13), "the hour reads YYYY-MM-DD HH");
         assert!(ledger.cost_hours("2031-01-01").is_empty(), "nothing before the day asked for is counted");
+    }
+
+    #[test]
+    fn a_moved_project_takes_its_costs_along_and_an_erased_one_loses_them() {
+        let dir = std::env::temp_dir().join(format!("kona-ledger-move-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _clean = crate::testdir::Clean(dir.clone());
+        let ledger = Ledger::open(&dir.join("kona.db")).unwrap();
+        {
+            let conn = ledger.conn.lock().unwrap();
+            for folder in ["C:/gone-a/app", "c:/GONE-A/APP", "C:/gone-a/app-two"] {
+                conn.execute("INSERT INTO usage_turn (session_id, folder, turn, model, input_tokens, output_tokens, cache_read, cache_write, cost_usd) VALUES ('s', ?1, 1, 'm', 1, 1, 0, 0, 1.0)", params![folder]).unwrap();
+            }
+        }
+        assert_eq!(ledger.move_folder("C:/gone-a/app", "D:/gone-b/app"), 2, "both spellings of the old place move");
+        assert_eq!(ledger.erase_folder("C:/gone-a/app"), 0, "nothing is left under the old place");
+        assert_eq!(ledger.erase_folder("D:/gone-b/app"), 2);
+        let rows = ledger.cost_rows(None);
+        assert_eq!(rows.len(), 1, "the project with a similar name keeps its row");
     }
 }

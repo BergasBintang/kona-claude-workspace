@@ -2,8 +2,11 @@
 // The settings of Kona itself (accounts, size, updates, backups) are on the welcome page. A field saves by itself and says Saved.
 import { useEffect, useMemo, useState } from "react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { accountStatusCached, getSettings, removeProject, renameProject, setProjectAccount, setProjectGroup, setProjectSessions, type Account, type AccountStatus, type Project } from "../lib/api";
+import { accountStatusCached, baseName, getSettings, moveProject, pickFolder, relocateProject, renameProject, setProjectAccount, setProjectGroup, setProjectSessions, type Account, type AccountStatus, type MoveReport, type Project } from "../lib/api";
 import { Button, Glyph } from "./ui";
+import { RemoveProjectDialog } from "./RemoveProjectDialog";
+import { MovedDialog } from "./MovedDialog";
+import { beginMove, holdSteps } from "../lib/moveprogress";
 import { Confirm } from "./Confirm";
 import { Help } from "./Help";
 import { Select } from "./pick";
@@ -22,6 +25,9 @@ export function ProjectSettings({ project, accounts, groups, runningHere, onProj
   const [error, setError] = useState<string | null>(null);
   useErrorToast(error);
   const [drop, setDrop] = useState(false);
+  const [planned, setPlanned] = useState<string | null>(null); // the folder the project would be moved into, waiting for the owner's yes
+  const [moving, setMoving] = useState(false); // a move or a Find it again is running: the dialog shows its steps
+  const [moved, setMoved] = useState<MoveReport | null>(null); // what was done, shown after a move
 
   useEffect(() => { setName(project.name); setGroup(project.group ?? ""); }, [project.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { getSettings().then((s) => setFallback(s.max_sessions)).catch(() => {}); }, []);
@@ -43,6 +49,28 @@ export function ProjectSettings({ project, accounts, groups, runningHere, onProj
     return mine && !list.some((o) => o.value === mine.id) ? [{ value: mine.id, label: mine.label, hint: "Signed out" }, ...list] : list;
   }, [signedIn, status, mine]);
   const cap = project.max_sessions ?? fallback;
+  // the project is in another folder now: its conversations and costs follow it
+  // a folder that is gone is found again (the owner moved it); a folder that is there is moved by Kona, into the folder the owner picks, after a yes
+  const move = async () => {
+    const folder = await pickFolder(project.missing ? "Where is the folder now?" : "Move this project into which folder?").catch(() => null);
+    if (!folder) return;
+    if (!project.missing) { setPlanned(folder); return; }
+    setError(null);
+    beginMove(false); setMoving(true);
+    const t0 = Date.now();
+    try { const r = await relocateProject(project.id, folder); await holdSteps(t0); onProject(r.project); setMoved(r); } catch (e) { setError(String(e)); }
+    finally { setMoving(false); }
+  };
+  const doMove = async () => {
+    if (!planned) return;
+    const parent = planned;
+    setPlanned(null); setError(null);
+    beginMove(true); setMoving(true);
+    const t0 = Date.now();
+    try { const r = await moveProject(project.id, parent); await holdSteps(t0); onProject(r.project); setMoved(r); }
+    catch (e) { setError(String(e)); }
+    finally { setMoving(false); }
+  };
 
   const field = "h-12 w-full px-2 text-[15px] text-text placeholder:text-text-tertiary";
   const h2 = "m-0 text-[18px] leading-7 font-bold";
@@ -106,8 +134,10 @@ export function ProjectSettings({ project, accounts, groups, runningHere, onProj
           <div className="flex items-center gap-2.5"><h2 className={h2}>Folder</h2></div>
           <div className="flex flex-wrap items-center gap-3">
             <span className="min-w-0 truncate font-mono text-[13px] leading-5 text-text-secondary" title={project.folder}>{project.folder}</span>
-            <Button variant="quiet" small onClick={() => void revealItemInDir(project.folder)}>Show in Explorer</Button>
+            {!project.missing && <Button variant="quiet" small onClick={() => void revealItemInDir(project.folder)}>Show in Explorer</Button>}
+            <Button variant="quiet" small disabled={runningHere > 0} title={runningHere > 0 ? "Stop the sessions of this project first" : undefined} onClick={() => void move()}>{project.missing ? "Find it again" : "Move to another folder…"}</Button>
           </div>
+          {project.missing && <span role="status" className="flex items-center gap-2 text-[14px] leading-5 font-bold text-state-left"><Glyph state="left" size={16} />Folder not found</span>}
         </section>
 
         </div>
@@ -118,11 +148,16 @@ export function ProjectSettings({ project, accounts, groups, runningHere, onProj
         </section>
       </div>
 
-      {drop && (
-        <Confirm title={`Remove ${project.name} from Kona?`} confirmLabel="Remove it" danger onConfirm={() => { void removeProject(project.id).then(() => onRemoved(project.id)).catch((e) => { setError(String(e)); setDrop(false); }); }} onCancel={() => setDrop(false)}>
-          <p className="m-0">Kona forgets this project. Its folder, its code and its hidden .kona folder (tickets and brain notes) stay exactly where they are, and adding the project again brings them back.</p>
+      {planned && (
+        <Confirm title={`Move ${project.name}?`} confirmLabel="Move it" onConfirm={() => void doMove()} onCancel={() => setPlanned(null)}>
+          <p className="m-0">Kona moves the whole folder, with its code, its Git history and its .kona folder:</p>
+          <p className="m-0 font-mono text-[13px] leading-5 break-all text-text">{project.folder}<br />to {planned.replace(/[\\/]+$/, "")}\{baseName(project.folder)}</p>
+          <p className="m-0">Close the editors, terminals and dev servers that use it first. If anything goes wrong, the folder is put back where it was and nothing else changes.</p>
         </Confirm>
       )}
+      {moving && <MovedDialog report={null} onClose={() => {}} />}
+      {moved && !moving && <MovedDialog report={moved} onClose={() => setMoved(null)} />}
+      {drop && <RemoveProjectDialog project={project} onDone={onRemoved} onCancel={() => setDrop(false)} />}
     </main>
   );
 }

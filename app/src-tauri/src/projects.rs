@@ -24,6 +24,14 @@ pub struct Project {
     pub max_sessions: Option<u32>,
 }
 
+/// A project as the screen gets it: the saved fields, and whether its folder is still there.
+#[derive(Serialize)]
+pub struct ProjectView {
+    #[serde(flatten)]
+    pub project: Project,
+    pub missing: bool,
+}
+
 #[derive(Serialize)]
 pub struct AddResult {
     pub project: Project,
@@ -91,6 +99,29 @@ impl Projects {
 
     pub fn all(&self) -> Vec<Project> {
         self.list.lock().unwrap().clone()
+    }
+
+    /// Every project, each with a mark when its folder is gone (deleted, renamed, or on a drive that is not plugged in). Kona never forgets a project by itself.
+    pub fn views(&self) -> Vec<ProjectView> {
+        self.all().into_iter().map(|project| { let missing = !Path::new(&project.folder).is_dir(); ProjectView { project, missing } }).collect()
+    }
+
+    /// The project's folder is somewhere else now. Returns the project and the folder it had. Its `.kona` folder is made in the new place when it is not there.
+    pub fn relocate(&self, id: &str, folder: &str) -> Result<(Project, String), String> {
+        let path = Path::new(folder);
+        if !path.is_dir() { return Err("That folder does not exist".into()); }
+        let mut list = self.list.lock().unwrap();
+        if list.iter().any(|p| p.id != id && norm(Path::new(&p.folder)) == norm(path)) { return Err("That folder is already another project".into()); }
+        let p = list.iter_mut().find(|p| p.id == id).ok_or("That project does not exist any more")?;
+        let old = std::mem::replace(&mut p.folder, folder.to_string());
+        let out = p.clone();
+        let _ = fs::create_dir_all(path.join(".kona"));
+        if let Err(e) = self.save(&list) {
+            // not written: the list in memory goes back too, or this window would say the folder moved while the file says it did not
+            if let Some(p) = list.iter_mut().find(|p| p.id == id) { p.folder = old.clone(); }
+            return Err(e);
+        }
+        Ok((out, old))
     }
 
     pub fn add(&self, folder: &str, name: Option<String>, account: Option<String>, group: Option<String>) -> Result<AddResult, String> {

@@ -3,7 +3,7 @@ import type { Scan as JourneyScan } from "./brain/journeymarks.ts";
 import { invoke } from "@tauri-apps/api/core";
 import type { Branch } from "./skilltree.ts";
 
-export type Project = { id: string; name: string; folder: string; account?: string | null; group?: string | null; max_sessions?: number | null };
+export type Project = { id: string; name: string; folder: string; account?: string | null; group?: string | null; max_sessions?: number | null; /** the folder is gone (deleted, renamed, or on a drive that is not plugged in) */ missing?: boolean };
 export type AddResult = { project: Project; hidden_folder: boolean; git_ignored: boolean };
 export type Role = { id: string; /** the person's own name: Kiki */ person: string; /** the job: Product */ name: string; group: string; model: string; mode: string; brief: string; persona?: string; voice: VoiceSettings; needs: string[]; own_copy?: boolean; /** how hard it thinks: low, medium, high, xhigh, max; empty is Claude Code's own choice */ effort?: string };
 /** "Kiki, Product": the person and the job (decision 62). */
@@ -73,7 +73,18 @@ export const setProjectGroup = (id: string, group: string | null) => invoke<Proj
 export const setProjectSessions = (id: string, maxSessions: number | null) => invoke<Project>("set_project_sessions", { id, maxSessions });
 export const renameProject = (id: string, name: string) => invoke<Project>("rename_project", { id, name });
 export const setProjectAccount = (id: string, account: string) => invoke<Project>("set_project_account", { id, account });
-export const removeProject = (id: string) => invoke<void>("remove_project", { id });
+/** Forget a project. `eraseData` also deletes its conversations and costs; `eraseHidden` its hidden .kona folder. The project's own files are never deleted. */
+export const removeProject = (id: string, eraseData = false, eraseHidden = false) => invoke<void>("remove_project", { id, eraseData, eraseHidden });
+/** The project is in another folder now: its conversations and costs follow it. */
+/** What was done after a project's folder changed place (see moveproject.rs). */
+export type Follow = { conversations: number; cost_rows: number; git: "none" | "unchanged" | "repaired" | "problem"; git_note: string; worktrees: number; tickets_fixed: number; claude: "none" | "carried" | "waiting" | "failed"; claude_note: string; mentions: { file: string; count: number }[]; mentions_total: number; scan_cut: boolean };
+export type MoveReport = { project: Project; old: string; new: string; /** Kona moved the folder itself (false: the owner had moved it) */ moved: boolean; follow: Follow };
+/** The owner moved the folder in Explorer: point the project at it, and follow it. */
+export const relocateProject = (id: string, folder: string) => invoke<MoveReport>("relocate_project", { id, folder });
+/** Move the whole folder into another folder (the same drive), then follow it. Put back, with nothing changed, if anything goes wrong. */
+export const moveProject = (id: string, parent: string) => invoke<MoveReport>("move_project", { id, parent });
+/** Try again to copy the settings Claude Code keeps for the old place to the new one. */
+export const carryClaudeSettings = (old: string, now: string) => invoke<[string, string]>("carry_claude_settings", { old, new: now });
 export const listTools = () => invoke<ToolInfo[]>("list_tools");
 export const saveTool = (tool: { id: string; name: string; program: string; flag: string; install: string }) => invoke<ToolInfo>("save_tool", { tool });
 export const deleteTool = (id: string) => invoke<void>("delete_tool", { id });

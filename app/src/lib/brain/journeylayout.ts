@@ -223,3 +223,5 @@ export function wrapWords(text: string, chars: number, lines: number): string[] 
   kept[lines - 1] = (last.length >= chars ? last.slice(0, chars - 1) : last) + "…";
   return kept;
 }
+
+export const isLoop = (e: Edge, a: Placed, b: Placed) => e.back || b.x <= a.x + a.w;

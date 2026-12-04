@@ -2,10 +2,13 @@
 // one card under the other. A project has exactly one account (decision 42). A project without one asks for it here, once. A signed-out account
 // offers Sign in or Use another account. A card's group is changed in a small dialog.
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { accountStatusCached, forgetAccountStatus, setProjectAccount, setProjectGroup, signInAccount, type Account, type AccountStatus, type Project } from "../lib/api";
+import { accountStatusCached, forgetAccountStatus, pickFolder, relocateProject, type MoveReport, setProjectAccount, setProjectGroup, signInAccount, type Account, type AccountStatus, type Project } from "../lib/api";
 import { Button, Glyph } from "./ui";
 import { Select } from "./pick";
 import { Confirm } from "./Confirm";
+import { RemoveProjectDialog } from "./RemoveProjectDialog";
+import { MovedDialog } from "./MovedDialog";
+import { beginMove, holdSteps } from "../lib/moveprogress";
 import { checkForUpdate, useUpdate } from "../lib/update";
 import { groupNames, groupProjects } from "../lib/groups";
 import { prepare, rank } from "../lib/search";
@@ -21,6 +24,9 @@ export function Hello({ projects, accounts, version, note = null, waiting = {}, 
   const [swapping, setSwapping] = useState<string | null>(null); // the project whose account is being changed
   const [grouping, setGrouping] = useState<Project | null>(null); // the project whose group is being changed
   const [groupText, setGroupText] = useState("");
+  const [finding, setFinding] = useState(false); // Find it again is running: the dialog shows its steps
+  const [movedReport, setMovedReport] = useState<MoveReport | null>(null); // what was done after a project was found again
+  const [removing, setRemoving] = useState<Project | null>(null); // the project whose folder is gone and that is being removed
   const [query, setQuery] = useState(""); // the search box: only the projects that match are shown, still in their groups
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -56,6 +62,14 @@ export function Hello({ projects, accounts, version, note = null, waiting = {}, 
     try { replace(await setProjectGroup(grouping.id, groupText.trim() || null)); setGrouping(null); setError(null); }
     catch (e) { setError(String(e)); setGrouping(null); }
   };
+  const find = async (p: Project) => {
+    const folder = await pickFolder("Where is the folder now?").catch(() => null);
+    if (!folder) return;
+    beginMove(false); setFinding(true);
+    const t0 = Date.now();
+    try { const r = await relocateProject(p.id, folder); await holdSteps(t0); replace(r.project); setMovedReport(r); setError(null); } catch (e) { setError(String(e)); }
+    finally { setFinding(false); }
+  };
   const signIn = async (a: Account) => {
     setBusy(a.id); setError(null);
     try { await signInAccount(a.id); } catch (e) { setError(String(e)); }
@@ -78,17 +92,18 @@ export function Hello({ projects, accounts, version, note = null, waiting = {}, 
         <div className="flex flex-col gap-1">
           <h3 className="m-0 truncate text-[19px] leading-7 font-bold">{p.name}</h3>
           <span className="truncate font-mono text-[13px] leading-5 text-text-tertiary" title={p.folder}>{p.folder}</span>
+          {p.missing && <span role="status" className="mt-1 flex items-center gap-2 text-[14px] leading-5 font-bold text-state-left"><Glyph state="left" size={16} />Folder not found</span>}
           {(waiting[p.id] ?? 0) > 0 && <span role="status" className="mt-1 flex items-center gap-2 text-[14px] leading-5 font-bold text-state-waiting"><Glyph state="waiting" size={16} />{waiting[p.id]} waiting on you</span>}
           {(finished[p.id] ?? 0) > 0 && <span role="status" className="mt-1 flex items-center gap-2 text-[14px] leading-5 font-bold text-state-done"><Glyph state="done" size={16} />{finished[p.id]} finished</span>}
         </div>
 
-        {!acc && (
+        {!acc && !p.missing && (
           <div className="flex flex-col gap-2">
             <span className="flex items-center gap-2 text-[14px] leading-5 font-bold text-state-waiting"><Glyph state="waiting" size={16} />Which account does this project use?</span>
             {picker(p, null)}
           </div>
         )}
-        {acc && (
+        {acc && !p.missing && (
           <div className="flex flex-col gap-2">
             <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[14px] leading-5">
               <Glyph state={checking ? "idle" : ok ? "done" : "left"} size={16} />
@@ -101,6 +116,12 @@ export function Hello({ projects, accounts, version, note = null, waiting = {}, 
 
         {/* the same two actions on the left, and on the right Open, or Sign in while the account is signed out, so every card has the same shape */}
         <div className="mt-auto flex items-center justify-between gap-3">
+          {p.missing ? (
+            <>
+              <Button variant="ghost" small onClick={() => setRemoving(p)}>Remove from Kona</Button>
+              <Button small onClick={() => void find(p)}>Find it again</Button>
+            </>
+          ) : <>
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             {acc && !checking && <Button variant="ghost" small onClick={() => setSwapping(swapping === p.id ? null : p.id)}>Change account</Button>}
             <Button variant="ghost" small onClick={() => { setGrouping(p); setGroupText(p.group ?? ""); }}>{p.group ? "Change group" : "Add to a group"}</Button>
@@ -110,6 +131,7 @@ export function Hello({ projects, accounts, version, note = null, waiting = {}, 
             : taken.includes(p.id)
               ? <Button small disabled title="This project is open in another Kona window. Go back to the welcome page there, or close it, to open it here.">Open in another window</Button>
               : <Button small disabled={!ok} onClick={() => onOpen(p.id)} title={ok ? undefined : "Choose an account that is signed in first"}>Open</Button>}
+          </>}
         </div>
       </div>
     );
@@ -172,6 +194,9 @@ export function Hello({ projects, accounts, version, note = null, waiting = {}, 
         {update.phase === "error" && update.during === "check" && <span className="flex items-center gap-1.5 text-state-left"><Glyph state="left" size={16} /> {update.message}</span>}
       </div>
 
+      {finding && <MovedDialog report={null} onClose={() => {}} />}
+      {movedReport && !finding && <MovedDialog report={movedReport} onClose={() => setMovedReport(null)} />}
+      {removing && <RemoveProjectDialog project={removing} onDone={(id) => { onProjects(projects.filter((x) => x.id !== id)); setRemoving(null); }} onCancel={() => setRemoving(null)} />}
       {grouping && (
         <Confirm title={`Group of ${grouping.name}`} confirmLabel="Save" onConfirm={() => void saveGroup()} onCancel={() => setGrouping(null)}>
           <input autoFocus value={groupText} maxLength={40} onChange={(e) => setGroupText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void saveGroup(); }} placeholder="No group" aria-label="Group name" className="h-12 w-full px-2 text-[15px] text-text placeholder:text-text-tertiary" />

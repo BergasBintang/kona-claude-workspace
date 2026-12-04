@@ -4,8 +4,8 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { Button } from "./ui";
 import { useErrorToast } from "../lib/toast";
 
-export function Confirm({ title, children, confirmLabel, cancelLabel = "Cancel", noConfirm = false, danger = false, busy = false, disabled = false, error, onConfirm, onCancel }: {
-  title: string; children: ReactNode; confirmLabel: string; /** the safe button's word, and `noConfirm` leaves only that button (nothing to confirm) */ cancelLabel?: string; noConfirm?: boolean; danger?: boolean; busy?: boolean; disabled?: boolean; error?: string | null; onConfirm: () => void; onCancel: () => void;
+export function Confirm({ title, children, confirmLabel, cancelLabel = "Cancel", noConfirm = false, noActions = false, danger = false, busy = false, disabled = false, error, onConfirm, onCancel }: {
+  title: string; children: ReactNode; confirmLabel: string; /** the safe button's word, and `noConfirm` leaves only that button (nothing to confirm) */ cancelLabel?: string; noConfirm?: boolean; /** no buttons at all, for a dialog that only shows work in progress (Esc and a click outside do nothing either) */ noActions?: boolean; danger?: boolean; busy?: boolean; disabled?: boolean; error?: string | null; onConfirm: () => void; onCancel: () => void;
 }) {
   useErrorToast(error); // a failure is told in the toast at the bottom right, so it is seen without scrolling the dialog
   const box = useRef<HTMLDivElement>(null);
@@ -29,10 +29,10 @@ export function Confirm({ title, children, confirmLabel, cancelLabel = "Cancel",
         <h2 className="m-0 shrink-0 text-[20px] leading-7 font-bold">{title}</h2>
         {/* long content scrolls here, so the title and the buttons are always on screen */}
         <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto text-[15px] leading-6 text-text-secondary">{children}</div>
-        <div className="flex shrink-0 justify-end gap-3 pt-1">
+        {!noActions && <div className="flex shrink-0 justify-end gap-3 pt-1">
           <Button ref={cancel} variant="quiet" onClick={onCancel}>{cancelLabel}</Button>
           {!noConfirm && <Button variant={danger ? "danger" : "primary"} onClick={onConfirm} disabled={disabled || busy}>{busy ? "Working…" : confirmLabel}</Button>}
-        </div>
+        </div>}
       </div>
     </div>
   );

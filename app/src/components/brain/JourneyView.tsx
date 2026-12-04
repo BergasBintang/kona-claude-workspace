@@ -7,7 +7,8 @@ import { useDismiss } from "../pick/parts";
 import { usePageActive } from "../../lib/pageactive";
 import type { Brain } from "../../lib/brain/engine.ts";
 import { accessWords, journeyNotes, parseJourney, type Actor, type Journey, type Problem, type Step } from "../../lib/brain/journey.ts";
-import { layerView, layoutJourney, stepsFor, type Edge } from "../../lib/brain/journeylayout.ts";
+import { BOX, isLoop, layerView, layoutJourney, stepsFor, type Edge } from "../../lib/brain/journeylayout.ts";
+import { routeLines, type Boxed } from "../../lib/elbow";
 import { Button, Glyph } from "../ui";
 import { Confirm } from "../Confirm";
 import { Chevron } from "../Files";
@@ -171,14 +172,19 @@ export function JourneyView({ projectId, accountId, brain, onOpen }: { projectId
   // the words on the lines: the lines of the focused step first (their words always show), then the others, each at the first place along its line where no box and
   // no other words are. A menu's lines carry no words; while a step is pinned, the words of lines that are not joined to it vanish with the lines.
   const labels: [Edge, Spot][] = [];
+  const boxes: Boxed[] = [...layout.nodes.values()];
+  // the lines drawn now (a menu's lines only while it is pointed at), each routed: it comes into its box on the left, and leaves by the right, the top or the bottom (see routeLines)
+  const routes = routeLines(layout.edges.filter((e) => (!e.hub || (active !== null && (e.from === active || e.to === active))) && layout.nodes.has(e.from) && layout.nodes.has(e.to))
+    .map((e) => ({ key: e.from + ">" + e.to, from: layout.nodes.get(e.from)!, to: layout.nodes.get(e.to)!, loop: isLoop(e, layout.nodes.get(e.from)!, layout.nodes.get(e.to)!) })), boxes, BOX.w);
   {
-    const boxes = [...layout.nodes.values()], taken: Rect[] = [];
+    const taken: Rect[] = [];
     const touching = (e: Edge) => active !== null && (e.from === active || e.to === active);
     const todo = layout.edges.filter((e) => e.label && !e.hub && !(pin !== null && !touching(e)));
     for (const e of [...todo.filter(touching), ...todo.filter((x) => !touching(x))]) {
       const a = layout.nodes.get(e.from), b = layout.nodes.get(e.to);
       if (!a || !b) continue;
-      const spot = labelSpot(e, a, b, boxes, taken, touching(e));
+      const pts = routes.get(e.from + ">" + e.to)?.pts;
+      const spot = pts ? labelSpot(e, pts, boxes, taken, touching(e)) : null;
       if (spot) labels.push([e, spot]);
     }
   }
@@ -275,7 +281,7 @@ export function JourneyView({ projectId, accountId, brain, onOpen }: { projectId
                 if (!a || !b) return null;
                 const touches = active !== null && (e.from === active || e.to === active);
                 if (e.hub && !touches) return null; // the lines of a menu show only when it is pointed at
-                return <EdgeLine key={e.from + ">" + e.to} edge={e} from={a} to={b} way={touches ? wayOf(e, active) : null} dim={active !== null && !touches} veil={pin !== null && !touches} thin={e.hub && touches} />;
+                return <EdgeLine key={e.from + ">" + e.to} edge={e} pts={routes.get(e.from + ">" + e.to)!.pts} way={touches ? wayOf(e, active) : null} dim={active !== null && !touches} veil={pin !== null && !touches} thin={e.hub && touches} />;
               })}
               {drawn!.steps.map((s) => (
                 <g key={s.id} onPointerEnter={() => setHover(s.id)} onPointerLeave={() => setHover(null)}>

@@ -1,7 +1,7 @@
 // The drawing parts of the Journey view (ticket T-0037): a small pixel mark for each kind of actor, the box of a step and the line between two steps.
 // Everything that tells two boxes apart is shape, mark and word together, never colour alone: a person is a rounded box with a person mark, the system a square box
 // with a stack mark, an AI a dashed box with a spark, and one person talking to another a doubled rounded box with two heads.
-import { forwardPoints, loopPoints, rounded, type Pt } from "../../lib/elbow";
+import { rounded, type Pt } from "../../lib/elbow";
 import { Glyph, type GlyphState } from "../ui";
 import { wrapWords, type Edge, type Placed } from "../../lib/brain/journeylayout.ts";
 import type { Actor, Status, Step } from "../../lib/brain/journey.ts";
@@ -70,18 +70,11 @@ export function StepBox({ step, at, actor, on, dim, faint = false, veil = false,
 }
 
 /** One line from a step to the next: straight stretches with rounded corners. Lines from one box share a trunk, so a box that leads to many steps looks like a tree. A line that goes back (a loop) runs under the boxes; an error branch is dashed and ends in a bang. */
-/** the line of an edge (see lib/elbow.ts), and the middle spot for its words */
-function curve(edge: Edge, from: Placed, to: Placed) {
-  const sx = from.x + from.w, sy = from.y + from.h / 2, tx = to.x, ty = to.y + to.h / 2;
-  if (edge.back || tx <= sx) {
-    // out of the bottom of the box and into the bottom of the other, in a loop below both
-    const x1 = from.x + from.w / 2, y1 = from.y + from.h, x2 = to.x + to.w / 2, y2 = to.y + to.h;
-    const p = loopPoints(x1, y1, x2, y2 + 2, 26);
-    return { d: rounded(p), lx: (x1 + x2) / 2, ly: p[1][1] - 6, p };
-  }
-  const p = forwardPoints(sx, sy, tx - 3, ty, from.w);
-  // the words go on the last flat stretch, which is clear of the shared vertical one
-  return { d: rounded(p), lx: (p[p.length - 2][0] + p[p.length - 1][0]) / 2, ly: ty - 5, p };
+/** the middle spot for the words of a line: on its longest flat stretch (the last one when two are as long), which is clear of the upright ones */
+function flatSpot(p: Pt[]) {
+  let best = p.length - 2;
+  for (let i = 0; i < p.length - 1; i++) if (p[i][1] === p[i + 1][1] && Math.abs(p[i + 1][0] - p[i][0]) >= Math.abs(p[best][0] - p[best + 1][0])) best = i;
+  return { lx: (p[best][0] + p[best + 1][0]) / 2, ly: p[best][1] - 5 };
 }
 /** the point a fraction t of the way along the line (by its length) */
 const along = (p: Pt[], t: number): Pt => {
@@ -100,8 +93,8 @@ export const WAY_COLOUR: Record<Way, string> = { in: "var(--color-accent)", out:
 export const WAY_WORD: Record<Way, string> = { in: "Comes in", out: "Goes out" };
 
 /** The line only. Its words are drawn by EdgeLabel, in a layer above the boxes, so a box never cuts them. */
-export function EdgeLine({ edge, from, to, way = null, dim, veil = false, thin = false }: { edge: Edge; from: Placed; to: Placed; /** the line is joined to the step being looked at: it comes into that step ("in") or leaves it ("out") */ way?: Way | null; dim: boolean; /** a step is pinned and this line is not joined to it: almost gone */ veil?: boolean; /** one of many lines of a menu: fine */ thin?: boolean }) {
-  const { d } = curve(edge, from, to);
+export function EdgeLine({ edge, pts, way = null, dim, veil = false, thin = false }: { edge: Edge; /** the corners of the line, from routeLines (lib/elbow.ts) */ pts: Pt[]; /** the line is joined to the step being looked at: it comes into that step ("in") or leaves it ("out") */ way?: Way | null; dim: boolean; /** a step is pinned and this line is not joined to it: almost gone */ veil?: boolean; /** one of many lines of a menu: fine */ thin?: boolean }) {
+  const d = rounded(pts);
   const stroke = way ? WAY_COLOUR[way] : "var(--color-line-strong)";
   return (
     <g opacity={veil ? 0.06 : dim ? 0.25 : 1} aria-hidden="true" data-edge={`${edge.from}>${edge.to}`} data-way={way ?? undefined}>
@@ -132,16 +125,16 @@ const wordsRect = (edge: Edge, lx: number, ly: number): Rect => {
 };
 const GAP = 7; // the room kept between two words, and between words and a box, so they never touch
 const hits = (a: Rect, b: Rect) => a.x0 < b.x1 + GAP && a.x1 + GAP > b.x0 && a.y0 < b.y1 + GAP && a.y1 + GAP > b.y0;
-const WHERE = [0.5, 0.4, 0.6, 0.32, 0.68, 0.25, 0.75, 0.18, 0.82]; // how far along the line the words may stand, the middle first
+const WHERE = [0.5, 0.4, 0.6, 0.32, 0.68, 0.25, 0.75, 0.18, 0.82, 0.12, 0.88, 0.06, 0.94]; // how far along the line the words may stand, the middle first
 
 /**
  * Where the words of a line stand. They try the middle of the line first, then other places along it, and take the first place where no box is under them and no
  * other line's words are already (`taken`, which this adds to). A choice (a branch or an error) is always written if a place is free; a button's words only when
  * the line is pointed at or pinned (`must`), and then, when every place is crowded, they stand in the middle anyway: the words of a line you asked about always show.
  */
-export function labelSpot(edge: Edge, from: Placed, to: Placed, boxes: Placed[], taken: Rect[], must: boolean): Spot | null {
+export function labelSpot(edge: Edge, pts: Pt[], boxes: { x: number; y: number; w: number; h: number }[], taken: Rect[], must: boolean): Spot | null {
   if (edge.kind === "button" && !must) return null;
-  const c = curve(edge, from, to);
+  const c = { ...flatSpot(pts), p: pts };
   // places along the line, then (for words that must show) the middle moved up and down a little
   const tries: Spot[] = WHERE.map((t) => (t === 0.5 ? { lx: c.lx, ly: c.ly } : { lx: along(c.p, t)[0], ly: along(c.p, t)[1] - 5 }));
   if (must) for (const dy of [-18, 18, -36, 36]) tries.push({ lx: c.lx, ly: c.ly + dy });

@@ -1,4 +1,5 @@
-// The map: notes as dots, links as lines, groups as soft regions with a name. A dot is filled for the owner's notes, grey for the starter
+// The map: notes as dots, links as lines, groups as soft regions with a name. Lines are drawn only for the dot that is picked (or under the pointer): a line leaves its
+// note and ends in an arrowhead on the note it points to, and a link that goes both ways has an arrowhead at each end. At rest the map shows no lines, so a big map stays readable. A dot is filled for the owner's notes, grey for the starter
 // notes and a dashed ring for Claude's memory (so the layers differ by shape and fill, not colour alone). A solid line is a link that is
 // written in a note; a dashed line is one that was guessed. A dot has no name on the map until the pointer is on it. Pick a dot and its name shows,
 // with the names of every dot it is linked to, and the rest turn dim; a click anywhere that is not a dot puts the map back. The map opens zoomed
@@ -13,6 +14,9 @@ import { usePageActive } from "../../lib/pageactive";
 import { Chip, LAYER_WORD } from "./NoteView";
 
 const W = 880, H = 560;
+/** the three ways a link can touch the dot that is looked at: it points out of it, into it, or both */
+type Way = "out" | "in" | "both";
+const WAY_COLOUR: Record<Way, string> = { out: "var(--color-state-waiting)", in: "var(--color-accent)", both: "var(--color-text)" };
 type View = { x: number; y: number; w: number }; // the part of the map shown; its height follows from the box's shape
 
 export function MapView({ brain, onOpen }: { brain: Brain; onOpen: (id: string) => void }) {
@@ -57,6 +61,17 @@ export function MapView({ brain, onOpen }: { brain: Brain; onOpen: (id: string) 
     return () => window.removeEventListener("keydown", key);
   }, [pageActive]);
   const centre = brain.centreNote();
+  // the lines of the dot that is picked, or under the pointer when none is picked: one line for each other note, with the way it goes
+  const focus = sel ?? hover;
+  const ways = useMemo(() => {
+    if (!focus) return [] as { other: string; way: "out" | "in" | "both"; trust: "written" | "guessed" }[];
+    const out = new Map(brain.outgoing(focus).map((e) => [e.t, e])), inn = new Map(brain.incoming(focus).map((e) => [e.s, e]));
+    return [...new Set([...out.keys(), ...inn.keys()])].sort().map((other) => {
+      const o = out.get(other), i = inn.get(other);
+      const trust = (o?.trust === "written" || i?.trust === "written" ? "written" : "guessed") as "written" | "guessed";
+      return { other, way: (o && i ? "both" : o ? "out" : "in") as "out" | "in" | "both", trust };
+    });
+  }, [brain, focus]);
   const note = sel ? brain.notes.get(sel) ?? null : null;
   const linked = useMemo(() => new Set(sel ? brain.edges.filter((e) => e.s === sel || e.t === sel).flatMap((e) => [e.s, e.t]) : []), [brain, sel]);
   const summary = note ? (note.sections[0]?.text.split("\n").map((l) => l.trim()).find((l) => l && !/^#/.test(l)) ?? "").replace(/[*`]/g, "").slice(0, 200) : "";
@@ -96,6 +111,7 @@ export function MapView({ brain, onOpen }: { brain: Brain; onOpen: (id: string) 
   const drag = useRef<{ id: number; cx: number; cy: number; from: View; moved: boolean } | null>(null);
   useEffect(() => setView(null), [fit]);
   const v = view ?? fit;
+  const pk = v.w / size.w; // map units for each screen pixel, so an arrowhead is the same size on screen at every zoom
   /** Pick a note from the search: its dot is picked and the map is moved so the dot is in the middle (the zoom stays). */
   const goTo = (id: string) => {
     setSel(id);
@@ -157,11 +173,21 @@ export function MapView({ brain, onOpen }: { brain: Brain; onOpen: (id: string) 
               <text x={g.cx} y={g.cy - g.r + 16} textAnchor="middle" fontSize="12" fill="currentColor" opacity="0.6">{g.label} ({g.n})</text>
             </g>
           ))}
-          {brain.edges.map((e) => {
-            const a = pos.get(e.s), b = pos.get(e.t);
-            if (!a || !b) return null;
-            const on = sel && (e.s === sel || e.t === sel);
-            return <line key={`${e.s}-${e.t}`} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={on ? "var(--color-accent)" : "var(--color-line-strong)"} strokeWidth={on ? 2 : 1} strokeDasharray={e.trust === "guessed" ? "4 4" : undefined} opacity={sel && !on ? 0.25 : 0.9} />;
+          <defs>
+            {(Object.keys(WAY_COLOUR) as Way[]).map((w) => (
+              <marker key={w} id={`map-arrow-${w}`} viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth={10 * pk} markerHeight={10 * pk} orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill={WAY_COLOUR[w]} /></marker>
+            ))}
+          </defs>
+          {focus && ways.map((w) => {
+            const f = pos.get(focus), o = pos.get(w.other);
+            if (!f || !o) return null;
+            // the line stops at the edge of each dot, so an arrowhead is not hidden under it
+            const len = Math.hypot(o.x - f.x, o.y - f.y) || 1, ux = (o.x - f.x) / len, uy = (o.y - f.y) / len;
+            const r1 = radius(focus) + 3, r2 = radius(w.other) + 3;
+            const x1 = f.x + ux * r1, y1 = f.y + uy * r1, x2 = o.x - ux * r2, y2 = o.y - uy * r2;
+            // from the focus out to the other dot: "out" points at the other, "in" at the focus, "both" at each
+            return <line key={w.other} data-link={`${focus}>${w.other}`} data-way={w.way} x1={x1} y1={y1} x2={x2} y2={y2} stroke={WAY_COLOUR[w.way]} strokeWidth={sel ? 2 : 1.5} strokeDasharray={w.trust === "guessed" ? "4 4" : undefined} opacity={sel ? 1 : 0.8}
+              markerEnd={w.way !== "in" ? `url(#map-arrow-${w.way})` : undefined} markerStart={w.way !== "out" ? `url(#map-arrow-${w.way})` : undefined} />;
           })}
           {brain.order.map((id) => {
             const p = pos.get(id);
@@ -190,8 +216,10 @@ export function MapView({ brain, onOpen }: { brain: Brain; onOpen: (id: string) 
           <span className="flex items-center gap-1.5"><svg width="12" height="12"><circle cx="6" cy="6" r="5" fill="var(--color-text-secondary)" /></svg>Starter notes</span>
           <span className="flex items-center gap-1.5"><svg width="12" height="12"><circle cx="6" cy="6" r="4.5" fill="none" stroke="var(--color-text-secondary)" strokeWidth="2" strokeDasharray="3 2" /></svg>Claude's memory</span>
           {centre && <span className="flex items-center gap-1.5"><svg width="16" height="16"><circle cx="8" cy="8" r="6.5" fill="color-mix(in srgb, var(--color-accent) 14%, transparent)" stroke="var(--color-accent)" strokeWidth="2" /><circle cx="8" cy="8" r="2.8" fill="var(--color-text-secondary)" /></svg>Read first by every session</span>}
-          <span className="flex items-center gap-1.5"><svg width="22" height="12"><line x1="0" y1="6" x2="22" y2="6" stroke="var(--color-text-secondary)" /></svg>written link</span>
-          <span className="flex items-center gap-1.5"><svg width="22" height="12"><line x1="0" y1="6" x2="22" y2="6" stroke="var(--color-text-secondary)" strokeDasharray="4 4" /></svg>guessed link</span>
+          <span className="flex items-center gap-1.5"><svg width="26" height="12" aria-hidden="true"><line x1="0" y1="6" x2="17" y2="6" stroke={WAY_COLOUR.out} strokeWidth="2" /><path d="M16 2L25 6L16 10z" fill={WAY_COLOUR.out} /></svg>links to</span>
+          <span className="flex items-center gap-1.5"><svg width="26" height="12" aria-hidden="true"><line x1="0" y1="6" x2="17" y2="6" stroke={WAY_COLOUR.in} strokeWidth="2" /><path d="M16 2L25 6L16 10z" fill={WAY_COLOUR.in} /></svg>linked from</span>
+          <span className="flex items-center gap-1.5"><svg width="30" height="12" aria-hidden="true"><line x1="8" y1="6" x2="22" y2="6" stroke={WAY_COLOUR.both} strokeWidth="2" /><path d="M9 2L0 6L9 10z" fill={WAY_COLOUR.both} /><path d="M21 2L30 6L21 10z" fill={WAY_COLOUR.both} /></svg>both ways</span>
+          <span className="flex items-center gap-1.5"><svg width="22" height="12" aria-hidden="true"><line x1="0" y1="6" x2="22" y2="6" stroke="var(--color-text-secondary)" strokeDasharray="4 4" /></svg>guessed</span>
           <span className="ml-auto flex items-center gap-2">
             <span className="text-text-tertiary">Drag to move, scroll to zoom</span>
             <Button variant="quiet" small onClick={() => zoomBy(1 / 1.4)}>Zoom in</Button>
@@ -226,17 +254,28 @@ export function MapView({ brain, onOpen }: { brain: Brain; onOpen: (id: string) 
             })}
           </div>
         )}
-        {!note && !searching && <p className="m-0 text-[14px] leading-5 text-text-tertiary">Pick a dot to see its note: what it says, what it links to and what links to it.</p>}
+        {!note && !searching && <p className="m-0 text-[14px] leading-5 text-text-tertiary">Pick a dot to see its note and its lines: what it links to, what links to it, and what goes both ways.</p>}
         {note && (
           <>
             <h3 className="m-0 text-[17px] leading-6 font-bold">{note.title}</h3>
             <div className="flex flex-wrap gap-2"><Chip>{LAYER_WORD[note.layer]}</Chip><Chip>{brain.usesTopics ? "Topic" : "Group"}: {brain.clusters.find((c) => c.id === brain.clusterOf.get(note.id))?.label}</Chip>{note.tickets.map((t) => <Chip key={t}>{t}</Chip>)}</div>
             {summary && <p className="m-0 text-[14px] leading-5 text-text-secondary">{summary}</p>}
             <div className="flex flex-col gap-1 text-[13px] leading-5 text-text-secondary">
-              <span className="font-bold text-text">Links to ({brain.outgoing(note.id).length})</span>
-              {brain.outgoing(note.id).slice(0, 6).map((e) => <button key={e.t} type="button" onClick={() => setSel(e.t)} className="truncate text-left hover:text-accent">{brain.notes.get(e.t)?.title} <span className="text-text-tertiary">· {e.trust === "written" ? "written" : "guessed"}</span></button>)}
-              <span className="mt-1 font-bold text-text">Linked from ({brain.incoming(note.id).length})</span>
-              {brain.incoming(note.id).slice(0, 6).map((e) => <button key={e.s} type="button" onClick={() => setSel(e.s)} className="truncate text-left hover:text-accent">{brain.notes.get(e.s)?.title} <span className="text-text-tertiary">· {e.trust === "written" ? "written" : "guessed"}</span></button>)}
+              {(["both", "out", "in"] as const).map((way) => {
+                const list = ways.filter((w) => w.way === way);
+                if (list.length === 0) return null;
+                return (
+                  <div key={way} className="flex flex-col gap-1" data-links={way}>
+                    <span className="mt-1 flex items-center gap-2 font-bold text-text"><svg width={way === "both" ? 28 : 22} height="10" aria-hidden="true">
+                      {way === "both" ? <><line x1="7" y1="5" x2="21" y2="5" stroke={WAY_COLOUR.both} strokeWidth="2" /><path d="M8 1L0 5L8 9z" fill={WAY_COLOUR.both} /><path d="M20 1L28 5L20 9z" fill={WAY_COLOUR.both} /></>
+                        : <><line x1="0" y1="5" x2="14" y2="5" stroke={WAY_COLOUR[way]} strokeWidth="2" /><path d="M13 1L21 5L13 9z" fill={WAY_COLOUR[way]} /></>}</svg>
+                      {way === "both" ? "Both ways" : way === "out" ? "Links to" : "Linked from"} ({list.length})</span>
+                    {list.slice(0, 6).map((w) => <button key={w.other} type="button" onClick={() => setSel(w.other)} className="truncate text-left hover:text-accent">{brain.notes.get(w.other)?.title} <span className="text-text-tertiary">· {w.trust}</span></button>)}
+                    {list.length > 6 && <span className="text-text-tertiary">and {list.length - 6} more</span>}
+                  </div>
+                );
+              })}
+              {ways.length === 0 && <span className="text-text-tertiary">No links.</span>}
             </div>
             <Button variant="quiet" small onClick={() => onOpen(note.id)}>Open the note</Button>
           </>
