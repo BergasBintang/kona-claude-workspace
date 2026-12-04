@@ -218,11 +218,11 @@ pub fn carry_claude(files: &[PathBuf], old: &str, new: &str, running: bool) -> (
 }
 
 /// Is Claude Code open? Kona itself only ever starts the program `claude.exe` (see `find_claude`), and that is the process name Claude Code runs under, also when it was installed with npm.
-/// A DEV build (never a release: `debug_assertions` is off there) lets a test say what is true with the environment variable KONA_DEV_CLAUDE_OPEN (1: open, 0: closed), so the case
+/// A DEV build (never a release: `debug_assertions` is off there) lets a test say what is true with the environment variable KONA_DEV_CLAUDE_OPEN (1: open, 0: closed, or the path of a file that holds one of them, read at every call), so the case
 /// "Claude Code is closed" can be tried in a real window while the developer's own Claude Code stays open.
 pub fn claude_is_running() -> bool {
     #[cfg(debug_assertions)]
-    if let Ok(v) = std::env::var("KONA_DEV_CLAUDE_OPEN") { return v == "1"; }
+    if let Ok(v) = std::env::var("KONA_DEV_CLAUDE_OPEN") { return fs::read_to_string(&v).unwrap_or(v).trim() == "1"; } // a word (1 or 0), or the path of a file that holds it, read every time
     crate::winproc::snapshot().iter().any(|r| r.name.eq_ignore_ascii_case("claude.exe"))
 }
 

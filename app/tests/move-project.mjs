@@ -146,8 +146,11 @@ try {
   // what the program believes: the dev window can be started with KONA_DEV_CLAUDE_OPEN=0 (or 1) to say it (a dev build only); then this test must be started with the same word.
   // Without it, the program looks at the real processes, and so does this test.
   const forced = process.env.KONA_DEV_CLAUDE_OPEN;
-  const running = forced !== undefined ? forced === "1" : execFileSync("tasklist", ["/FI", "IMAGENAME eq claude.exe", "/NH"], { encoding: "utf8" }).toLowerCase().includes("claude.exe");
-  console.log("Claude Code is treated as " + (running ? "open" : "closed") + (forced !== undefined ? " (told by KONA_DEV_CLAUDE_OPEN)" : " (from the real processes)"));
+  // a file as the switch (the program reads it at every call): Claude Code is "open" for the move, and "closed" before Try again, in one run
+  const switchFile = forced !== undefined && fs.existsSync(forced) ? forced : null;
+  if (switchFile) fs.writeFileSync(switchFile, "1");
+  let running = switchFile ? true : forced !== undefined ? forced === "1" : execFileSync("tasklist", ["/FI", "IMAGENAME eq claude.exe", "/NH"], { encoding: "utf8" }).toLowerCase().includes("claude.exe");
+  console.log("Claude Code is treated as " + (running ? "open" : "closed") + (switchFile ? " (told by the switch file, which this test changes)" : forced !== undefined ? " (told by KONA_DEV_CLAUDE_OPEN)" : " (from the real processes)"));
   const key = (p) => p.replace(/\\/g, "/");
   if (running) {
     ok("Claude Code is open: the announcement says so, and offers Try again", /Claude Code is open/.test(said) && await c.ev(`[...document.querySelectorAll('[role="dialog"] button')].some((b) => b.textContent.trim() === 'Try again')`));
@@ -157,6 +160,15 @@ try {
     await press('[role="dialog"]', "Try again");
     await wait(700);
     ok("Try again while it is still open changes nothing and still says so", /Claude Code is open/.test(await c.ev(`document.querySelector('[role="dialog"]').innerText`)) && untouched());
+    if (switchFile) {
+      // Claude Code is closed now: Try again copies the settings, and what was said before stays true
+      fs.writeFileSync(switchFile, "0"); running = false;
+      ok("Try again, now that Claude Code is closed, copies the settings", await press('[role="dialog"]', "Try again") && await c.waitFor(`/were copied to the new place/.test(document.querySelector('[role="dialog"]')?.innerText ?? '')`, 8000, 200), await c.ev(`document.querySelector('[role="dialog"]').innerText.slice(0, 300)`));
+      const after = JSON.parse(fs.readFileSync(settingsFile, "utf8"));
+      ok("the entry is under the new path, exactly, and the old and other entries stay", eq(after.projects[key(P1)], settings.projects[key(P0)]) && eq(after.projects[key(P0)], settings.projects[key(P0)]) && eq(after.projects["Z:/another/project"], { x: 1 }));
+      ok("a copy of the file from before is kept, and the Try again button is gone", fs.existsSync(settingsFile + ".kona-before-move") && !(await c.ev(`[...document.querySelectorAll('[role="dialog"] button')].some((b) => b.textContent.trim() === 'Try again')`)));
+      ok("no temporary file was left", !fs.readdirSync(acct.config_dir).some((n) => n.endsWith(".tmp")));
+    }
   } else {
     const now = JSON.parse(fs.readFileSync(settingsFile, "utf8"));
     const entry = settings.projects[key(P0)];
