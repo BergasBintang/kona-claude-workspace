@@ -2,6 +2,16 @@
 
 Newest first. How versions are named: `docs/VERSIONING.md`.
 
+## 0.58.0, 2026-12-07
+
+An MCP tool can be kept in Kona once, for every project, and updated from the Access page.
+
+- **Keep in Kona (decision 126).** A tool that starts from an npm package (`npx shadcn@latest mcp`, or `node node_modules/shadcn/dist/index.js mcp`, a path that only works in the project that has the package) gets a "Keep in Kona…" button. Kona downloads that one version into its own folder (`mcp-tools`), checks that it starts, and from then on every project starts the same copy by its full path, from the project's own folder, so the tool still reads that project's settings. This fixes the shadcn tool that "could not start" in a project without its own `node_modules`. A web address or a program of your own has nothing to keep and is left as it was.
+- **Update.** For a kept tool, Kona asks npm for the newest version when the page opens and shows "Update to 4.24.1…". It installs the new version beside the old one and asks the new program to start before it switches. If it does not start, the old version stays in use and the card says why. The version before is kept (an open conversation may still run it); older ones are erased. Conversations that are already open keep what they started with; a new one has the new version.
+- **From a terminal.** `app --mcp-tools list|keep|latest|update --base <Kona data folder>` does the same work (development build; used for the proof below).
+- **Proof.** 198 Rust tests (4 new for the package forms, the full path, the update that fails and the one that works, running in the project folder) and 460 JS tests passed. With the real npm in a throwaway folder: shadcn 4.23.0 kept, updated to 4.24.1 (the old one kept as the version before), an update to a version that does not exist refused with the old one still in use, and the kept program, run from the Nimbus folder, answered `tools/list` with its seven tools. The throwaway data was erased.
+- **Not checked.** The new buttons in the real window, and a real conversation starting the kept tool (the same full path was started by hand, not through Claude Code). A tool with several programs in one package. A package whose install needs its install scripts (they are not run).
+
 ## 0.57.0, 2026-12-07
 
 A project can be moved to another drive, and the Brain notes, the top bar, the Brain map and the Board work better in half of the screen.

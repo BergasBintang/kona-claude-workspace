@@ -7,5 +7,9 @@ fn main() {
         app_lib::mcp_board(&args);
         return;
     }
+    if args.get(1).map(String::as_str) == Some("--mcp-tools") {
+        app_lib::mcp_tools_cli(&args);
+        return;
+    }
     app_lib::run()
 }

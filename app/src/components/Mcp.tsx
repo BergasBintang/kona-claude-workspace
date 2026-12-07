@@ -3,7 +3,7 @@
 // only the people you tick can use it. Switching it off keeps the ticks. There is no Add button: a person adds a tool the way Claude Code does (claude mcp add, or the project's
 // .mcp.json) and it appears. Each card says how the tool went in the open conversations (connected, could not start, not in that conversation yet).
 import { useCallback, useEffect, useState } from "react";
-import { mcpCatalog, mcpRemove, mcpSetOn, mcpSetRoles, type McpRow, type Project, type Role, type RoleKit } from "../lib/api";
+import { mcpCatalog, mcpKeep, mcpLatest, mcpRemove, mcpSetOn, mcpSetRoles, mcpUpdate, type McpRow, type Project, type Role, type RoleKit } from "../lib/api";
 import { mcpLines, type McpLine, type McpSession } from "../lib/mcpstatus";
 import { Button, Glyph, RoleMark, type GlyphState } from "./ui";
 import { Confirm } from "./Confirm";
@@ -29,8 +29,19 @@ export function Mcp({ project, roles, accountId, sessions, onKits }: { project: 
   const [drop, setDrop] = useState<McpRow | null>(null);
   const [ask, setAsk] = useState<McpRow | null>(null); // a tool this project does not have itself, about to be switched on: the owner confirms it is on purpose
 
+  const [newest, setNewest] = useState<Record<string, string>>({}); // the newest version npm has, for each tool kept in Kona (asked once when the page opens; no answer, no line)
+  const [moved, setMoved] = useState<Record<string, string>>({}); // a tool changed in this window: what Kona now says about it
+  const [keep, setKeep] = useState<McpRow | null>(null); // a tool about to be downloaded into Kona
+  const [up, setUp] = useState<McpRow | null>(null); // a tool about to be updated
+
   const load = useCallback(() => { mcpCatalog(accountId, project.folder).then(setRows).catch((e) => { setRows([]); setError(String(e)); }); }, [accountId, project.folder]);
   useEffect(() => { setRows(null); setError(null); load(); }, [load]);
+  const keptNames = (rows ?? []).filter((r) => r.kept).map((r) => r.name).join(",");
+  useEffect(() => {
+    let live = true;
+    for (const name of keptNames ? keptNames.split(",") : []) mcpLatest(name).then((v) => { if (live) setNewest((n) => ({ ...n, [name]: v })); }).catch(() => {});
+    return () => { live = false; };
+  }, [keptNames]);
 
   const who = (id: string) => { const r = roles.find((x) => x.id === id); return r ? r.person || r.name : "A removed person"; };
   /** run one change; afterwards the row shows what was saved */
@@ -45,6 +56,16 @@ export function Mcp({ project, roles, accountId, sessions, onKits }: { project: 
     const roleIds = r.roles.includes(id) ? r.roles.filter((x) => x !== id) : [...r.roles, id];
     onKits(await mcpSetRoles(project.folder, r.name, roleIds));
     return { roles: roleIds };
+  });
+  const keepIt = (r: McpRow) => change(r, async () => {
+    const t = await mcpKeep(accountId, project.folder, r.name);
+    setMoved((m) => ({ ...m, [r.name]: `Kept in Kona, version ${t.version}. Conversations that are already open keep what they started with.` }));
+    return { kept: t.version };
+  });
+  const updateIt = (r: McpRow) => change(r, async () => {
+    const t = await mcpUpdate(project.folder, r.name, newest[r.name]);
+    setMoved((m) => ({ ...m, [r.name]: `Updated to version ${t.version}. Conversations that are already open keep ${r.kept}; a new one has ${t.version}.` }));
+    return { kept: t.version };
   });
   const remove = async (r: McpRow) => {
     try { await mcpRemove(accountId, project.folder, r.name); setDrop(null); setRows((cur) => cur && cur.filter((x) => x.name !== r.name)); }
@@ -66,6 +87,8 @@ export function Mcp({ project, roles, accountId, sessions, onKits }: { project: 
               <Button variant="quiet" small on={!r.on} aria-pressed={!r.on} disabled={busy === r.name} onClick={() => void setOn(r, false)}>Not used here</Button>
               <Button variant="quiet" small on={r.on} aria-pressed={r.on} disabled={busy === r.name} onClick={() => r.here ? void setOn(r, true) : setAsk(r)}>Used here</Button>
             </div>
+            {r.package && !r.kept && <Button variant="ghost" small disabled={busy === r.name} onClick={() => setKeep(r)}>{busy === r.name ? "Downloading…" : "Keep in Kona…"}</Button>}
+            {r.kept && newest[r.name] && newest[r.name] !== r.kept && <Button variant="ghost" small disabled={busy === r.name} onClick={() => setUp(r)}>{busy === r.name ? "Updating…" : `Update to ${newest[r.name]}…`}</Button>}
             {!r.here && <Button variant="ghost" small onClick={() => setDrop(r)}>Remove…</Button>}
           </div>
         </div>
@@ -81,6 +104,8 @@ export function Mcp({ project, roles, accountId, sessions, onKits }: { project: 
           </div>
         )}
         <div className="flex flex-col gap-1">
+          {r.kept && <span className="flex items-center gap-2 text-[13px] leading-5 text-text-secondary"><Glyph state="done" size={14} />Kept in Kona, version {r.kept}{newest[r.name] === r.kept && ", the newest"}</span>}
+          {moved[r.name] && <span className="flex items-center gap-2 text-[13px] leading-5 font-bold text-text-secondary"><Glyph state="done" size={14} />{moved[r.name]}</span>}
           {r.on && !r.here && <span className="flex items-center gap-2 text-[13px] leading-5 font-bold text-state-waiting"><Glyph state="waiting" size={14} />{project.name} does not have it itself: it runs from the copy Kona kept</span>}
           {r.on && r.roles.length === 0 && <span className="flex items-center gap-2 text-[13px] leading-5 font-bold text-state-waiting"><Glyph state="waiting" size={14} />No one can use it yet</span>}
           {r.on && r.roles.length > 0 && lines.length === 0 && <span className="flex items-center gap-2 text-[13px] leading-5 text-text-secondary"><Glyph state="idle" size={14} />No open conversation uses it yet</span>}
@@ -98,6 +123,7 @@ export function Mcp({ project, roles, accountId, sessions, onKits }: { project: 
             <p className="m-0">An MCP tool is a small program that gives a person new abilities, for example shadcn's search for components. Kona lists every tool it has found in any project.</p>
             <p className="m-0">A tool does nothing in {project.name} until you switch it on here, and then only the people you tick can use it. Switching it off keeps your ticks.</p>
             <p className="m-0">A change reaches new conversations. One that is already open keeps what it started with. To add a tool, ask a person to run claude mcp add, or write it in the project's .mcp.json file.</p>
+            <p className="m-0">“Keep in Kona” puts a tool that starts from an npm package into Kona's own folder, one copy for every project. Kona then tells you when a newer version exists, and “Update” switches to it only after the new one has started.</p>
           </Help>
         </h2>
       </div>
@@ -108,6 +134,18 @@ export function Mcp({ project, roles, accountId, sessions, onKits }: { project: 
         <Confirm title={`Use ${ask.name} in ${project.name}?`} confirmLabel="Use it here" onConfirm={() => { const r = ask; setAsk(null); void setOn(r, true); }} onCancel={() => setAsk(null)}>
           <p className="m-0">{project.name} does not have “{ask.name}” itself. {ask.source}, and Kona kept a copy of how to start it. If you switch it on, {project.name} runs that copy.</p>
           <p className="m-0">It brings tools of its own that this project never chose. Switch it on only if you meant to.</p>
+        </Confirm>
+      )}
+      {keep && (
+        <Confirm title={`Keep ${keep.name} in Kona?`} confirmLabel="Download it" onConfirm={() => { const r = keep; setKeep(null); void keepIt(r); }} onCancel={() => setKeep(null)}>
+          <p className="m-0">Kona downloads the package “{keep.package}” once, into its own folder, and checks that it starts. Every project then runs that one copy, so no project needs its own.</p>
+          <p className="m-0">It can take a minute. If it does not start, nothing changes.</p>
+        </Confirm>
+      )}
+      {up && (
+        <Confirm title={`Update ${up.name} to ${newest[up.name]}?`} confirmLabel="Update it" onConfirm={() => { const r = up; setUp(null); void updateIt(r); }} onCancel={() => setUp(null)}>
+          <p className="m-0">Kona downloads version {newest[up.name]} next to {up.kept} and checks that it starts. Only then does it switch. If it does not start, {up.kept} stays in use.</p>
+          <p className="m-0">Conversations that are already open keep {up.kept}. A new conversation gets {newest[up.name]}.</p>
         </Confirm>
       )}
       {drop && (

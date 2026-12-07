@@ -15,7 +15,8 @@ export type RoleProfile = { persona: string; brief: string; model: string; mode:
 export type RoleKit = { skills: string[]; mcp: string[]; notes: Record<string, string>; /** tools (ids of the fixed list) this project asks of this person, and tools hidden for this project */ tools_add?: string[]; tools_skip?: string[]; /** the tree the person chooses by: the job, then a branch for each kind of work, then skills */ branches?: Branch[] };
 export type SkillInfo = { name: string; description: string; source: "project" | "computer" | "builtin"; tokens: number; /** the people (role ids) a built-in skill is written for */ roles?: string[]; /** how many files its folder holds: SKILL.md and what comes with it */ files?: number };
 /** One MCP tool as a project sees it (decision 102): where it is from, whether this project uses it, and the people ticked for it (kept while it is off). `detail` is the program's name or the web address's host, never arguments. */
-export type McpRow = { name: string; kind: string; detail: string; source: string; here: boolean; on: boolean; roles: string[] };
+export type McpRow = { name: string; kind: string; detail: string; source: string; here: boolean; on: boolean; roles: string[]; /** the npm package it starts from, empty when there is nothing to keep (a web address, a program of its own) */ package: string; /** the version kept in Kona's own folder (decision 126), empty when not kept */ kept: string };
+export type McpKept = { package: string; version: string; bin: string; args: string[]; previous?: string };
 export type ToolInfo = { id: string; name: string; install: string; builtin: boolean; program: string; flag: string };
 export type ToolStatus = { id: string; name: string; installed: boolean; version?: string | null; install: string };
 export type Hint = { id: string; because: string };
@@ -197,6 +198,9 @@ export const mcpSetOn = (folder: string, name: string, on: boolean) => invoke<vo
 /** Tell the board's tool server what the open conversations of a project say about their tool servers, so a worker can read it (decision 107). */
 export const mcpStatusSave = (folder: string, people: { role: string; session: string; servers: { name: string; status: string }[] | null }[]) => invoke<void>("mcp_status_save", { folder, people });
 export const mcpSetRoles =(folder: string, name: string, roleIds: string[]) => invoke<Record<string, RoleKit>>("mcp_set_roles", { folder, name, roleIds });
+export const mcpKeep = (accountId: string | null, folder: string, name: string) => invoke<McpKept>("mcp_keep", { accountId, folder, name });
+export const mcpLatest = (name: string) => invoke<string>("mcp_latest", { name });
+export const mcpUpdate = (folder: string, name: string, version?: string) => invoke<McpKept>("mcp_update", { folder, name, version: version ?? null });
 export const mcpRemove = (accountId: string | null, folder: string, name: string) => invoke<void>("mcp_remove", { accountId, folder, name });
 export const listAccounts = () => invoke<Account[]>("list_accounts");
 export const addAccount = async (label: string) => { try { return await invoke<Account>("add_account", { label }); } finally { statusCache.clear(); } };

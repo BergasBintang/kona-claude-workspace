@@ -51,6 +51,10 @@ pub struct McpRow {
     pub on: bool,
     /// the people ticked for it in this project (kept while it is off)
     pub roles: Vec<String>,
+    /// the npm package it starts from (a package name, never arguments), empty for a web address or a program of its own: only these can be kept in Kona (decision 126)
+    pub package: String,
+    /// the version kept in Kona, empty when it is not kept
+    pub kept: String,
 }
 
 fn list_file(base: &Path) -> PathBuf {
@@ -62,7 +66,7 @@ fn on_file(folder: &Path) -> PathBuf {
 }
 
 /// A file written whole and moved into place, so a window that reads at the same moment never sees half of it. The temporary name has the process number: two windows can save at once.
-fn write_whole(file: &Path, text: &str) -> Result<(), String> {
+pub(crate) fn write_whole(file: &Path, text: &str) -> Result<(), String> {
     if let Some(d) = file.parent() { fs::create_dir_all(d).map_err(|e| e.to_string())?; }
     let tmp = file.with_extension(format!("json.{}.tmp", std::process::id()));
     fs::write(&tmp, text).map_err(|e| e.to_string())?;
@@ -164,7 +168,9 @@ fn rows(base: &Path, config_dir: Option<&str>, folder: &Path, project_name: &str
         let (kind, detail) = describe(def);
         let mut roles: Vec<String> = kits.iter().filter(|(_, k)| k.mcp.contains(&name)).map(|(id, _)| id.clone()).collect();
         roles.sort();
-        McpRow { on: on.contains(&name), here: found.is_some(), kind, detail, source, roles, name }
+        let package = crate::mcptools::parse_package(def).map(|p| p.package).unwrap_or_default();
+        let kept = crate::mcptools::kept(base, &name).map(|t| t.version).unwrap_or_default();
+        McpRow { on: on.contains(&name), here: found.is_some(), kind, detail, source, roles, package, kept, name }
     }).collect()
 }
 
@@ -191,6 +197,11 @@ pub fn set_roles(folder: &Path, name: &str, roles: &[String]) -> Result<HashMap<
     Ok(skills::load_kits(folder))
 }
 
+/// The definition a connector starts from where this project looks: its own, else Kona's copy of the list.
+pub fn definition_of(base: &Path, config_dir: Option<&str>, folder: &Path, name: &str) -> Option<Value> {
+    found_here(config_dir, folder).into_iter().find(|(n, _, _)| n == name).map(|(_, _, d)| d).or_else(|| load_list(base).servers.get(name).map(|e| e.def.clone()))
+}
+
 /// Take a connector out of Kona's list. One the project (or the account) has itself would be found again at once, so that one is refused and the owner is told where it lives.
 pub fn remove(base: &Path, config_dir: Option<&str>, folder: &Path, name: &str) -> Result<(), String> {
     if let Some((_, source, _)) = found_here(config_dir, folder).into_iter().find(|(n, _, _)| n == name) {
@@ -212,6 +223,8 @@ pub fn session_servers(base: &Path, config_dir: Option<&str>, folder: &Path, rol
     let here = found_here(config_dir, folder);
     let list = load_list(base);
     wanted.into_iter().filter_map(|n| {
+        // a connector kept in Kona starts from Kona's copy, the same in every project (decision 126)
+        if let Some(def) = crate::mcptools::definition(base, n) { return Some((n.clone(), def)); }
         let def = here.iter().find(|(h, _, _)| h == n).map(|(_, _, d)| d).or_else(|| list.servers.get(n).map(|e| &e.def))?;
         Some((n.clone(), def.clone()))
     }).collect()
@@ -361,6 +374,28 @@ mod tests {
         remove(&base, Some(cfg), &b, "shadcn").unwrap();
         assert!(catalog(&base, Some(cfg), &b, "B").is_empty());
         assert_eq!(catalog(&base, Some(cfg), &a, "A").len(), 1, "A still has its own file");
+        for d in [base, a, b] { let _ = fs::remove_dir_all(d); }
+    }
+
+    #[test]
+    fn a_connector_kept_in_kona_starts_from_kona_in_every_project_and_the_card_says_so() {
+        let (base, a, b) = (temp("kept-base"), temp("kept-a"), temp("kept-b"));
+        let cfg = base.to_str().unwrap();
+        mcp_json(&a, json!({"shadcn": {"command": "node", "args": ["node_modules/shadcn/dist/index.js", "mcp"]}}));
+        let row = &catalog(&base, Some(cfg), &a, "A")[0];
+        assert_eq!((row.package.as_str(), row.kept.as_str()), ("shadcn", ""), "it can be kept, and is not yet");
+        // Kona's copy (written the way mcptools writes it)
+        let dir = base.join("mcp-tools").join("shadcn").join("4.23.0");
+        write(&dir.join("node_modules/shadcn/dist/index.js"), "");
+        write(&base.join("mcp-tools").join("tools.json"), &json!({"tools": {"shadcn": {"package": "shadcn", "version": "4.23.0", "bin": "node_modules/shadcn/dist/index.js", "args": ["mcp"]}}}).to_string());
+        for p in [&a, &b] { skills::save_kit(p, "frontend", kit(&["shadcn"])).unwrap(); set_on(p, "shadcn", true).unwrap(); }
+        for p in [&a, &b] {
+            let got = session_servers(&base, Some(cfg), p, "frontend");
+            let entry = got[0].1["args"][0].as_str().unwrap();
+            assert!(Path::new(entry).is_absolute() && entry.contains("4.23.0"), "{entry}");
+            assert_eq!(got[0].1["args"][1], "mcp");
+        }
+        assert_eq!(catalog(&base, Some(cfg), &b, "B")[0].kept, "4.23.0");
         for d in [base, a, b] { let _ = fs::remove_dir_all(d); }
     }
 

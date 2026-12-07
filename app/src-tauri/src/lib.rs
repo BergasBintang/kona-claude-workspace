@@ -16,6 +16,7 @@ mod lock;
 mod live;
 mod mcp;
 mod mcpstatus;
+mod mcptools;
 mod mock;
 mod needs;
 mod office_map;
@@ -1033,6 +1034,29 @@ fn mcp_remove(app: AppHandle, accounts: State<'_, Accounts>, projects: State<'_,
     connectors::remove(&kona_base(&app)?, dir.as_deref(), &project_folder(&projects, &folder)?, &name)
 }
 
+/// Keep a connector's program in Kona's own folder (decision 126): installed once, the same in every project. It can take a minute (a download), so it runs off the window's thread.
+#[tauri::command]
+async fn mcp_keep(app: AppHandle, accounts: State<'_, Accounts>, projects: State<'_, Projects>, account_id: Option<String>, folder: String, name: String) -> Result<mcptools::Tool, String> {
+    let (base, path) = (kona_base(&app)?, project_folder(&projects, &folder)?);
+    let dir = account_id.and_then(|id| accounts.get(&id)).and_then(|a| a.config_dir);
+    let def = connectors::definition_of(&base, dir.as_deref(), &path, &name).ok_or_else(|| format!("\"{name}\" is not in Kona's list"))?;
+    tauri::async_runtime::spawn_blocking(move || mcptools::keep(&base, &name, &def, None, &path)).await.map_err(|e| e.to_string())?
+}
+
+/// The newest version of a kept connector's package (a question to npm; an error when there is no network).
+#[tauri::command]
+async fn mcp_latest(app: AppHandle, name: String) -> Result<String, String> {
+    let base = kona_base(&app)?;
+    tauri::async_runtime::spawn_blocking(move || mcptools::kept(&base, &name).ok_or_else(|| "not kept".to_string()).and_then(|t| mcptools::latest(&t.package))).await.map_err(|e| e.to_string())?
+}
+
+/// Move a kept connector to a newer version. The one in use stays until the new one has started; open conversations keep what they started with.
+#[tauri::command]
+async fn mcp_update(app: AppHandle, projects: State<'_, Projects>, folder: String, name: String, version: Option<String>) -> Result<mcptools::Tool, String> {
+    let (base, path) = (kona_base(&app)?, project_folder(&projects, &folder)?);
+    tauri::async_runtime::spawn_blocking(move || mcptools::update(&base, &name, version.as_deref(), &path)).await.map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 fn list_accounts(accounts: State<'_, Accounts>) -> Vec<Account> {
     accounts.all()
@@ -1180,6 +1204,11 @@ async fn journey_markers(projects: State<'_, Projects>, project_id: String) -> R
     tauri::async_runtime::spawn_blocking(move || journey_scan::scan(std::path::Path::new(&folder))).await.map_err(|e| e.to_string())
 }
 
+/// Run the keep / update of the connectors' programs from a terminal (see mcptools.rs).
+pub fn mcp_tools_cli(args: &[String]) {
+    mcptools::cli(args);
+}
+
 /// Run as the board's tool server (see mcp.rs) instead of opening the window.
 pub fn mcp_board(args: &[String]) {
     mcp::run(args);
@@ -1286,7 +1315,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![relocate_project, move_project, plan_move, cancel_move, erase_old_folder, carry_claude_settings, cost_hours, read_skill_files, save_skill_folder, default_role_kit, apply_default_tree, check_claude, save_tool, delete_tool, read_skill, write_skill, delete_skill, start_session, send_message, answer_permission, interrupt_session, stop_session, list_projects, add_project, remove_project, set_project_group, set_project_sessions, rename_project, cost_rows, set_project_account, get_settings, set_settings, backup_now, list_backups, delete_backup, earlier_sessions, ssh_list, ssh_save, ssh_remove, ssh_fingerprints, ssh_key_state, session_transcript, write_note_with_haiku, office_say, mockup_ticket_draft, note_check, link_suggest, brain_load, brain_save, brain_delete, brain_wanted, brain_wanted_add, brain_wanted_remove, leftovers, leftover_stop, leftover_ignore, session_temp, session_temp_clean, worktree_status, worktree_overview, worktree_merge, worktree_remove, list_tickets, create_ticket, update_ticket, remove_ticket, get_persona, save_persona, persona_prompt, default_persona, list_tools, check_tools, project_hints, list_roles, save_role, reset_role, skill_catalog, computer_skills, import_skill, skill_folder, role_kits, save_role_kit, worker_overrides, save_worker_override, mcp_catalog, mcp_status_save, mcp_set_on, mcp_set_roles, mcp_remove, workflow_list, workflow_save, workflow_delete, run_list, run_save, run_delete, office_map_load, office_map_save, office_map_reset, workflow_start, list_accounts, add_account, rename_account, remove_account, account_status, sign_in_account, list_dir, git_marks, read_file, mock_base, mock_cards, mock_files, project_claim, project_release, projects_taken, live_base, live_status, live_start, live_stop, live_data, live_delete_data, live_accounts, journey_markers, journey_check, brain_chat, mock_page_text, terminal::term_open, terminal::term_write, terminal::term_resize, terminal::term_close, terminal::term_close_all, terminal::term_buttons_load, terminal::term_buttons_save])
+        .invoke_handler(tauri::generate_handler![relocate_project, move_project, plan_move, cancel_move, erase_old_folder, carry_claude_settings, cost_hours, read_skill_files, save_skill_folder, default_role_kit, apply_default_tree, check_claude, save_tool, delete_tool, read_skill, write_skill, delete_skill, start_session, send_message, answer_permission, interrupt_session, stop_session, list_projects, add_project, remove_project, set_project_group, set_project_sessions, rename_project, cost_rows, set_project_account, get_settings, set_settings, backup_now, list_backups, delete_backup, earlier_sessions, ssh_list, ssh_save, ssh_remove, ssh_fingerprints, ssh_key_state, session_transcript, write_note_with_haiku, office_say, mockup_ticket_draft, note_check, link_suggest, brain_load, brain_save, brain_delete, brain_wanted, brain_wanted_add, brain_wanted_remove, leftovers, leftover_stop, leftover_ignore, session_temp, session_temp_clean, worktree_status, worktree_overview, worktree_merge, worktree_remove, list_tickets, create_ticket, update_ticket, remove_ticket, get_persona, save_persona, persona_prompt, default_persona, list_tools, check_tools, project_hints, list_roles, save_role, reset_role, skill_catalog, computer_skills, import_skill, skill_folder, role_kits, save_role_kit, worker_overrides, save_worker_override, mcp_catalog, mcp_status_save, mcp_set_on, mcp_set_roles, mcp_remove, mcp_keep, mcp_latest, mcp_update, workflow_list, workflow_save, workflow_delete, run_list, run_save, run_delete, office_map_load, office_map_save, office_map_reset, workflow_start, list_accounts, add_account, rename_account, remove_account, account_status, sign_in_account, list_dir, git_marks, read_file, mock_base, mock_cards, mock_files, project_claim, project_release, projects_taken, live_base, live_status, live_start, live_stop, live_data, live_delete_data, live_accounts, journey_markers, journey_check, brain_chat, mock_page_text, terminal::term_open, terminal::term_write, terminal::term_resize, terminal::term_close, terminal::term_close_all, terminal::term_buttons_load, terminal::term_buttons_save])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         // a Live mockup's program never outlives Kona
