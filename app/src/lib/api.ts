@@ -201,6 +201,7 @@ export const mcpSetRoles =(folder: string, name: string, roleIds: string[]) => i
 export const mcpKeep = (accountId: string | null, folder: string, name: string) => invoke<McpKept>("mcp_keep", { accountId, folder, name });
 export const mcpLatest = (name: string) => invoke<string>("mcp_latest", { name });
 export const mcpUpdate = (folder: string, name: string, version?: string) => invoke<McpKept>("mcp_update", { folder, name, version: version ?? null });
+export const mcpUninstall = (name: string) => invoke<void>("mcp_uninstall", { name });
 export const mcpRemove = (accountId: string | null, folder: string, name: string) => invoke<void>("mcp_remove", { accountId, folder, name });
 export const listAccounts = () => invoke<Account[]>("list_accounts");
 export const addAccount = async (label: string) => { try { return await invoke<Account>("add_account", { label }); } finally { statusCache.clear(); } };

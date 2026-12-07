@@ -234,6 +234,18 @@ fn put_in_use(base: &Path, name: &str, pkg: &Pkg, version: &str, cwd: &Path, ins
     Ok(tool)
 }
 
+/// Take a kept connector out of Kona: the program and its record are erased, and the connector starts from its own definition again (a project's own file, or Kona's list). An open conversation may still run it:
+/// Windows then keeps some files, and the answer says so (the record is gone either way, so no new conversation uses it).
+pub fn uninstall(base: &Path, name: &str) -> Result<(), String> {
+    if !crate::roles::clean_name(name) { return Err(format!("\"{name}\" is not a valid connector name")); }
+    let mut reg = load(base);
+    if reg.tools.remove(name).is_none() { return Err(format!("\"{name}\" is not kept in Kona")); }
+    save(base, &reg)?;
+    let dir = root(base).join(name);
+    if dir.exists() && let Err(e) = fs::remove_dir_all(&dir) { return Err(format!("{name} is no longer used by new conversations, but some of its files are still in use by an open conversation ({e}). Close it and uninstall again to erase them.")); }
+    Ok(())
+}
+
 /// Keep a connector in Kona for the first time: the version its command names, else `version`, else the one it uses in the project's own folder, else the newest.
 pub fn keep(base: &Path, name: &str, def: &Value, version: Option<&str>, project: &Path) -> Result<Tool, String> {
     let pkg = parse_package(def).ok_or_else(|| format!("\"{name}\" does not start from an npm package, so there is nothing to keep"))?;
@@ -270,7 +282,8 @@ pub fn cli(args: &[String]) {
             def.and_then(|d| keep(&base, &name, &d, version, &folder)).map(|t| json!(t))
         }
         Some("update") => update(&base, &name, version, &folder).map(|t| json!(t)),
-        _ => Err("use: --mcp-tools list|keep|latest|update --base <folder> [--name N] [--folder F] [--version V]".into()),
+        Some("uninstall") => uninstall(&base, &name).map(|_| json!("ok")),
+        _ => Err("use: --mcp-tools list|keep|latest|update|uninstall --base <folder> [--name N] [--folder F] [--version V]".into()),
     };
     match result {
         Ok(v) => println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default()),
@@ -369,6 +382,20 @@ mod tests {
         assert!(put_in_use(&base, "t", &pkg(), "1.0.0", &project, &install).is_ok(), "it ran in the project folder");
         assert!(put_in_use(&base, "../t", &pkg(), "1.0.0", &project, &install).is_err());
         assert!(put_in_use(&base, "t", &pkg(), "1.0.0 && calc", &project, &install).is_err());
+        for d in [base, project] { let _ = fs::remove_dir_all(d); }
+    }
+
+    #[test]
+    fn uninstalling_erases_the_program_and_the_record_and_the_connector_goes_back_to_its_own_definition() {
+        let (base, project) = (temp("un-base"), temp("un-project"));
+        put_in_use(&base, "shadcn", &pkg(), "4.23.0", &project, &fake("ok")).unwrap();
+        put_in_use(&base, "shadcn", &pkg(), "4.24.1", &project, &fake("ok")).unwrap();
+        put_in_use(&base, "other", &pkg(), "1.0.0", &project, &fake("ok")).unwrap();
+        uninstall(&base, "shadcn").unwrap();
+        assert!(kept(&base, "shadcn").is_none() && definition(&base, "shadcn").is_none());
+        assert!(!root(&base).join("shadcn").exists(), "both versions erased");
+        assert!(kept(&base, "other").is_some() && definition(&base, "other").is_some(), "another tool is left alone");
+        assert!(uninstall(&base, "shadcn").is_err() && uninstall(&base, "../x").is_err());
         for d in [base, project] { let _ = fs::remove_dir_all(d); }
     }
 

@@ -98,14 +98,14 @@ try {
   ok("no card carries a secret", !JSON.stringify(rowsA).includes("SECRET"));
   const rowsB = await invoke("mcp_catalog", { accountId: account.id, folder: B });
   const pb = rowsB.find((r) => r.name === "probe");
-  ok("B lists probe too: not its own, off, and says where it was found", pb && !pb.here && !pb.on && pb.source === `Found in ${NAME_A}`, JSON.stringify(pb));
+  ok("B lists probe too: not its own, off, and says where it was found", pb && !pb.here && !pb.on && pb.source === "In Kona's list", JSON.stringify(pb));
   ok("B has nothing ticked", pb && pb.roles.length === 0);
 
   // 2. the screen: the MCP section of the Access page of B
   ok("B opens", await openProject(NAME_B), (await text()).slice(0, 200));
   ok("the Access page shows the MCP tools section", await openAccess());
   let t = await c.ev(`document.querySelector('[role="group"][aria-label="MCP tools"]').innerText.replace(/\\s+/g, ' ')`);
-  ok("probe and vault are there, with where they came from", t.includes("probe") && t.includes("vault") && t.includes(`Found in ${NAME_A}`), t.slice(0, 200));
+  ok("probe and vault are there, with where they came from", t.includes("probe") && t.includes("vault") && t.includes("In Kona's list"), t.slice(0, 200));
   ok("the section shows no secret and no arguments", !/SECRET|--token|KEY/.test(t));
   ok("the card says it is a program and which one", (await c.ev(`${card("probe")}.innerText`)).includes("program · node"));
   ok("an off card has no people to tick", !(await c.ev(`${card("probe")}.innerText`)).includes("People who may use it"));
@@ -115,7 +115,7 @@ try {
   // 3. switch on, then choose a person
   // a tool this project does not have itself asks first (the notice): Cancel leaves it off, "Use it here" switches it on
   const dialog = `(document.querySelector('[role="dialog"]')?.innerText ?? '').replace(/\\s+/g, ' ')`;
-  ok("Used here on a tool B does not have asks first, and names where it was found", await press("Used here", card("probe")) && await c.waitFor(`${dialog}.includes('Use probe in ${NAME_B}?')`, 4000, 100) && (await c.ev(dialog)).includes(`Found in ${NAME_A}`), await c.ev(dialog));
+  ok("Used here on a tool B does not have asks first, and names where it was found", await press("Used here", card("probe")) && await c.waitFor(`${dialog}.includes('Use probe in ${NAME_B}?')`, 4000, 100) && (await c.ev(dialog)).includes("Kona kept a copy of how to start it"), await c.ev(dialog));
   ok("Cancel leaves it off", await press("Cancel", `document.querySelector('[role="dialog"]')`) && await c.waitFor(`!document.querySelector('[role="dialog"]')`, 3000, 100) && !(fs.existsSync(path.join(B, ".kona", "mcp-on.json")) && JSON.parse(fs.readFileSync(path.join(B, ".kona", "mcp-on.json"), "utf8")).on.includes("probe")) && !(await c.ev(`${card("probe")}.innerText`)).includes("People who may use it"));
   const useHere = async (n) => await press("Used here", card(n)) && await c.waitFor(`!!document.querySelector('[role="dialog"]')`, 4000, 100) && await press("Use it here", `document.querySelector('[role="dialog"]')`) && await c.waitFor(`${card(n)}.innerText.includes('People who may use it')`, 5000, 100);
   ok("Use it here switches it on", await useHere("probe"));
@@ -155,11 +155,14 @@ try {
   }
   ok("the tool that is off says nothing about conversations", !/connected|could not|began before|keeps it/.test(await c.ev(`${card("vault")}.innerText`)));
 
+  // the window is reloaded to open the project again, which leaves the earlier conversation alive in the program: end it first, or the same person is "busy" and the new message is never sent
+  for (const x of (await invoke("leftovers")).sessions ?? []) await invoke("stop_session", { sessionId: x.id });
+  await wait(2500);
   // 4b. the worker reads the same thing the card shows (decision 107): the window writes it for the board's tool server, and the person asks for it in a real conversation
   await openProject(NAME_B);
   ok(`${jiro.person} reads the connections and the team with the board's tools`, await talk(who, "Call the list_connections tool and the list_team tool of the kona-board server, one after the other. Then reply with only the one sentence of list_connections that says how probe started for you."));
   await wait(2000);
-  const read = transcript(B)[0];
+  const read = transcript(B).find((t) => t.uses.some((u) => u.startsWith("mcp__kona-board__list_connections"))) ?? transcript(B)[0]; // each reload of the window starts a new conversation, so the one that read the connections is looked for, not assumed to be the first file
   const conn = read?.uses.findIndex((u) => u.startsWith("mcp__kona-board__list_connections")) ?? -1;
   ok("the real conversation called list_connections and list_team", conn >= 0 && read.uses.some((u) => u.startsWith("mcp__kona-board__list_team")), read?.uses.join(" | ").slice(-300));
   const connResult = read?.results.find((r) => r.includes("tool servers known")) ?? "";
@@ -168,6 +171,7 @@ try {
   ok("list_team names the person and says the tool is connected", (read?.results.find((r) => r.includes("The team has")) ?? "").includes("probe (connected)"), (read?.results.find((r) => r.includes("The team has")) ?? "").slice(0, 300));
 
   // 5. switch off: the ticks stay, the open conversation keeps it
+  ok("the Access page is open again", await openAccess());
   ok("Not used here is pressed", await press("Not used here", card("probe")) && await c.waitFor(`!${card("probe")}.innerText.includes('People who may use it')`, 5000, 100));
   ok("the ticks are kept while it is off", JSON.parse(fs.readFileSync(path.join(B, ".kona", "role-kits.json"), "utf8")).frontend.mcp.includes("probe"));
   ok("the open conversation is said to keep it", await c.waitFor(`${card("probe")}.innerText.includes('keeps it until a new one starts')`, 5000, 100));

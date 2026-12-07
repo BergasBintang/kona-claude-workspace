@@ -163,7 +163,7 @@ fn rows(base: &Path, config_dir: Option<&str>, folder: &Path, project_name: &str
         let found = here.iter().find(|(n, _, _)| *n == name);
         let (def, source) = match found {
             Some((_, source, def)) => (def, format!("From {source}")),
-            None => { let e = &list.servers[&name]; (&e.def, if e.origin.is_empty() { "Found in another project".to_string() } else { format!("Found in {}", e.origin) }) }
+            None => (&list.servers[&name].def, "In Kona's list".to_string())
         };
         let (kind, detail) = describe(def);
         let mut roles: Vec<String> = kits.iter().filter(|(_, k)| k.mcp.contains(&name)).map(|(id, _)| id.clone()).collect();
@@ -261,7 +261,8 @@ mod tests {
         let rows_b = catalog(&base, Some(base.to_str().unwrap()), &b, "Other");
         assert_eq!(rows_b.len(), 1);
         assert!(!rows_b[0].here && !rows_b[0].on, "listed, but not used until the owner switches it on");
-        assert_eq!(rows_b[0].source, "Found in Birch");
+        assert_eq!(rows_b[0].source, "In Kona's list");
+        assert!(!serde_json::to_string(&rows_b).unwrap().contains("Birch"), "the shared list names no project");
         assert!(rows_b[0].roles.is_empty());
         // a second look changes nothing on disk
         let before = fs::read_to_string(list_file(&base)).unwrap();
@@ -329,7 +330,7 @@ mod tests {
         // B looked: the copy is now the changed one, and the Access page of a third project describes it as `npx`, not `cmd`
         catalog(&base, Some(cfg), &b, "B");
         let third = catalog(&base, Some(cfg), &temp("win-c"), "C");
-        assert_eq!(third[0].source, "Found in B");
+        assert_eq!(third[0].source, "In Kona's list");
         assert_eq!(third[0].detail, "npx");
         for d in [base, a, b, temp("win-c")] { let _ = fs::remove_dir_all(d); }
     }

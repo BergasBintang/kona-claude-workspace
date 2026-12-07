@@ -293,9 +293,10 @@ fn list_connections(ctx: &Ctx) -> String {
     let live = crate::mcpstatus::load(&ctx.base, &ctx.project);
     let mut out = vec![format!("{} tool servers known, {} used in this project. A server is loaded in a conversation only when it is used in this project and the person is ticked for it.", rows.len(), on_n)];
     for r in &rows {
-        let used = if r.on && !r.here { "Used here, but this project does not have it itself: it runs from the copy Kona kept from another project" } else if r.on { "Used here" } else { "Not used here (off in this project: nobody gets it)" };
+        let used = if r.on && !r.here { "Used here, but this project does not have it itself: it runs from the copy in Kona's list" } else if r.on { "Used here" } else { "Not used here (off in this project: nobody gets it)" };
         let people = if r.roles.is_empty() { "Nobody is ticked for it".to_string() } else if r.on { format!("Who may use it: {}", who(&r.roles)) } else { format!("Ticked earlier and kept for later: {}", who(&r.roles)) };
-        out.push(format!("- {} ({}: {}). {}. {}. {}.", r.name, r.kind, r.detail, r.source, used, people));
+        let kept = if r.kept.is_empty() { String::new() } else { format!(" Kept in Kona, version {}: every project runs the same copy.", r.kept) };
+        out.push(format!("- {} ({}: {}). {}. {}. {}.{}", r.name, r.kind, if r.kept.is_empty() { &r.detail } else { "node" }, r.source, used, people, kept));
         // how it went in each person's open conversation: the person who asks is marked, as in list_team
         let seen: Vec<String> = live.iter().flatten().filter_map(|p| {
             let st = crate::mcpstatus::state_of(p, &r.name, r.on, r.roles.contains(&p.role))?;
@@ -309,7 +310,7 @@ fn list_connections(ctx: &Ctx) -> String {
         Some(_) => "No conversation is open in this project that the window knows of, so nothing is said about how a server started.".into(),
         None => "How each server started in the open conversations is not known just now (Kona's window has not said). The owner sees it on the Connections screen, Access tab.".into(),
     });
-    out.push("A server that comes from another project (\"Found in ...\") is only a copy in Kona's list. It does nothing until the owner switches it on here.".into());
+    out.push("A server that is only in Kona's list (\"In Kona's list\") does nothing until the owner switches it on here.".into());
     out.join("\n")
 }
 
@@ -347,7 +348,7 @@ fn tools() -> Value {
          "inputSchema": {"type": "object", "properties": {}}},
         {"name": "list_chains", "description": "The chains of tickets on the Board's Flow page, by the names the owner sees there: each chain's name, its tickets in the order work is handed on, who does each, its status and whether a handoff is written. Use it to say which chain a ticket belongs to, and call a chain by its name when you talk to the owner.",
          "inputSchema": {"type": "object", "properties": {}}},
-        {"name": "list_connections", "description": "The tool servers (MCP) Kona knows for this project, as the owner's Connections screen (Access tab) shows them: each one's name, where it comes from (this project, or found in another project and which), whether it is used in this project, which people may use it, and how it started in each person's open conversation (connected, could not start, still starting). Read only: only the owner switches servers on or off. Use it instead of `claude mcp list`, which does not show what Kona allows.",
+        {"name": "list_connections", "description": "The tool servers (MCP) Kona knows for this project, as the owner's Connections screen (Access tab) shows them: each one's name, whether this project has it itself or it is only in Kona's list, whether it is kept in Kona (and which version), whether it is used in this project, which people may use it, and how it started in each person's open conversation (connected, could not start, still starting). Read only: only the owner switches servers on or off. Use it instead of `claude mcp list`, which does not show what Kona allows.",
          "inputSchema": {"type": "object", "properties": {}}},
         {"name": "get_ticket", "description": "Read one ticket in full: description, done-when text, next step, sessions and history.",
          "inputSchema": {"type": "object", "properties": {"id": {"type": "string", "description": "For example T-0012"}}, "required": ["id"]}},
@@ -634,7 +635,7 @@ mod tests {
         let mut c = c;
         c.base = base;
         let said = list_connections(&c);
-        assert!(said.contains("shadcn") && said.contains("Found in Other Project") && said.contains("Used here, but this project does not have it itself") && said.contains("Jiro the Frontend"), "{said}");
+        assert!(said.contains("shadcn") && said.contains("In Kona's list") && said.contains("Used here, but this project does not have it itself") && said.contains("Jiro the Frontend"), "{said}");
         // switched off here: reported as off, the person is only kept for later
         std::fs::write(c.project.join(".kona").join("mcp-on.json"), r#"{"on": []}"#).unwrap();
         let said = list_connections(&c);
