@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-const folder = path.join(os.homedir(), ".claude", "projects", "d--kona-space");
+const folder = path.join(os.homedir(), ".claude", "projects", "d--Personal-Program-Kona");
 const newest = () => fs.readdirSync(folder).filter((f) => f.endsWith(".jsonl")).map((f) => path.join(folder, f)).sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0];
 const file = process.argv[2] ?? newest();
 if (!file) { console.error(`No session found in ${folder}`); process.exit(1); }
