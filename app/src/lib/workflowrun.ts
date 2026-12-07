@@ -1,4 +1,4 @@
-// A workflow that runs by itself (decision 78 of kona-space-app.md). The steps of a workflow are done one after another, in the order they are listed: each step is one person (a role)
+// A workflow that runs by itself (decision 78 of kona-app.md). The steps of a workflow are done one after another, in the order they are listed: each step is one person (a role)
 // who works in a fresh session, and when they finish, their written result is handed to the next person. No tickets are made and the Board is not touched. The record of a run
 // (this file's `Run`) is kept by the core as one plain file per run. The sums are here, apart from the screen, so they can be tested.
 import type { Workflow } from "./api.ts";

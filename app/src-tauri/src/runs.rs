@@ -1,4 +1,4 @@
-// Runs of a workflow (decision 78 of kona-space-app.md): a workflow can run by itself. Each person works in turn and hands their written result to the next; no tickets are made.
+// Runs of a workflow (decision 78 of kona-app.md): a workflow can run by itself. Each person works in turn and hands their written result to the next; no tickets are made.
 // The screen drives the run (it starts the sessions and sees when one finishes); this module only keeps the record, one plain file per run, `.kona/runs/<id>.json`, so a run
 // survives the window being reloaded, and the owner can read it without Kona. The record is the screen's own JSON, kept as it is: the core checks the name of the file, the
 // size and that it is an object with an `id`, and nothing else.

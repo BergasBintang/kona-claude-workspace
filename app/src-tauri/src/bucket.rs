@@ -1,4 +1,4 @@
-// The fake bucket of a Live card (decision 94b in kona-space-app.md).
+// The fake bucket of a Live card (decision 94b in kona-app.md).
 //
 // A real product keeps its pictures, uploads and exports in a bucket at a cloud host (Amazon S3, Cloudflare R2, and many others speak the same protocol). A mockup must never touch that bucket,
 // so Kona runs a bucket of its own for the card: a small web server on 127.0.0.1 and a port of its own, that keeps the objects in a folder inside the card's data folder

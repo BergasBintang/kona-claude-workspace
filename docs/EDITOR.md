@@ -1,6 +1,6 @@
 # Edit the Office: the map maker
 
-Agreed with the owner on 2026-10-31 (decision 57 in `kona-space-app.md`). This is the plan and where it stands. Plain words on purpose.
+Agreed with the owner on 2026-10-31 (decision 57 in `kona-app.md`). This is the plan and where it stands. Plain words on purpose.
 
 ## What the owner asked for
 

@@ -1,6 +1,6 @@
 # Kona art kit
 
-Pixel art for Kona (ticket T-0001, decisions 44, 45 and 57 in `kona-space-app.md`). Drawn by script, to be refined by the owner in LibreSprite.
+Pixel art for Kona (ticket T-0001, decisions 44, 45 and 57 in `kona-app.md`). Drawn by script, to be refined by the owner in LibreSprite.
 
 ## The standard office
 

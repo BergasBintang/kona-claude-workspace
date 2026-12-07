@@ -111,7 +111,7 @@ Kona keeps its own data on your PC: `%APPDATA%\Kona` (projects, accounts, the vo
 | What | Where |
 |---|---|
 | The app (Rust core and React screen) | [app/](app/) |
-| The plan: decisions, features, research, progress | [kona-space-app.md](kona-space-app.md) |
+| The plan: decisions, features, research, progress | [kona-app.md](kona-app.md) |
 | The look: rules, colours, parts (partly out of date, see its first lines) | [docs/DESIGN.md](docs/DESIGN.md) |
 | The pixel art: cats, the office, frames, the logo, and the scripts that draw them | [art/](art/README.md) |
 | The skills that come with Kona | [docs/SKILLS.md](docs/SKILLS.md) |

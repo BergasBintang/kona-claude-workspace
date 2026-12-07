@@ -1,4 +1,4 @@
-// The Meeting (decision 78 of kona-space-app.md): the sheet that the long table of the meeting room opens. Two tabs. "Chat" is one group chat for a run of a workflow: what each
+// The Meeting (decision 78 of kona-app.md): the sheet that the long table of the meeting room opens. Two tabs. "Chat" is one group chat for a run of a workflow: what each
 // person says piles up in the order it was said, each with their name and face, tool uses are folded into one line, and a permission or a question is answered right in the chat. The
 // owner can write in it too: to whoever is working now, or to a person by name. "Workflows" is the plan editor (components/Workflows.tsx), where Run starts a meeting.
 // Behind the chat every person is still their own session; lib/useruns.ts moves the run on, lib/meetingchat.ts makes the lines.

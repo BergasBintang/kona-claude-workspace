@@ -1,4 +1,4 @@
-// The mock server of the mockup previewer (ticket T-0015, decisions 75 and 76 in kona-space-app.md).
+// The mock server of the mockup previewer (ticket T-0015, decisions 75 and 76 in kona-app.md).
 //
 // A mockup is a small folder of plain files (pages, styles, scripts, pictures, fonts, video) at `<project>/.kona/mockups/<card>/`. The sheet shows a page in an
 // iframe loaded from the address scheme `mock`: `http://mock.localhost/<project-id>/<card>/<path>` on Windows, `mock://localhost/...` elsewhere. This module answers

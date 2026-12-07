@@ -1,4 +1,4 @@
-// The device frames of the mockup previewer (ticket T-0014, decisions 75 and 76 in kona-space-app.md).
+// The device frames of the mockup previewer (ticket T-0014, decisions 75 and 76 in kona-app.md).
 // A mockup page runs at the true size of a device (its width and height in CSS pixels) and the whole device is scaled to fit the sheet.
 // The frame around the screen is pixel art and must never be stretched, so it is drawn at one fixed size and shown at a whole-number zoom `k`
 // (every art pixel is `k` x `k` CSS pixels). Only the screen scales. The frame is a 9-slice for CSS `border-image` (like the buttons' frames):

@@ -1,4 +1,4 @@
-// The runner of the workflows that run by themselves (decision 78 of kona-space-app.md). It keeps the runs of the open project, and moves the active one on: when the person of a step has
+// The runner of the workflows that run by themselves (decision 78 of kona-app.md). It keeps the runs of the open project, and moves the active one on: when the person of a step has
 // finished (their session is back to ready after a turn), their last words are kept as the result, their session is ended, and the next person is started with that result in their briefing.
 // It never starts a session without the owner having pressed Run. The record of every change is saved at once (the core keeps one file per run), so a run is not lost when the window is
 // reloaded; a run that was still going when Kona was closed is shown as stopped, and Try again goes on from the step it stopped at.

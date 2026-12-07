@@ -1,6 +1,6 @@
 # Kona design, version 4
 
-The look of Kona as built in 0.20.x (2026-10-30): a light paper and cream look, pixel art everywhere, and an isometric office in place of the sidebar. It replaces versions 0 to 3, which were drawn in FigCraft (a dark theme with a sidebar). That design and its scripts were removed on 2026-10-30; they stay in git history (the commit of Kona 0.20.1 still has them). The decisions behind this file are rows 42 to 48 of the Decisions table in `kona-space-app.md`.
+The look of Kona as built in 0.20.x (2026-10-30): a light paper and cream look, pixel art everywhere, and an isometric office in place of the sidebar. It replaces versions 0 to 3, which were drawn in FigCraft (a dark theme with a sidebar). That design and its scripts were removed on 2026-10-30; they stay in git history (the commit of Kona 0.20.1 still has them). The decisions behind this file are rows 42 to 48 of the Decisions table in `kona-app.md`.
 
 ## Where things are
 
@@ -176,7 +176,7 @@ The matcher is one shared function (`app/src/lib/search.ts`): lower-case and no 
 
 ## The Brain
 
-A graph of linked notes (decisions 40 and 41; F7 in `kona-space-app.md`). It answers a question with "Found in the brain", "Partly in the brain" or "Not in the brain", using the glyphs done, idle and waiting.
+A graph of linked notes (decisions 40 and 41; F7 in `kona-app.md`). It answers a question with "Found in the brain", "Partly in the brain" or "Not in the brain", using the glyphs done, idle and waiting.
 
 - **Three layers, told apart without colour.** A project note is a filled disc, a starter note is a ring in the accent, a Claude memory note is a grey ring. Each sits beside its word.
 - **Links told apart without colour.** A written link is a solid line, a guessed link is dashed. Heavier lines are wiki links.

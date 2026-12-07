@@ -1,4 +1,4 @@
-// Finding the step markers in a project's files (ticket T-0039, decision 91 in kona-space-app.md).
+// Finding the step markers in a project's files (ticket T-0039, decision 91 in kona-app.md).
 //
 // A marker is the plain text `kona-step: <id>` in a comment of the file that makes a page or a modal (`// kona-step: sign-in`, `<!-- kona-step: sign-in -->`, `# kona-step: sign-in`).
 // Kona only searches for that text; it does not read any language, so it works in every file type. A worker writes the marker inside a ticket, so it shows in the diff: Kona never

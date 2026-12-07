@@ -1,4 +1,4 @@
-// The Live kind of mockup (decision 94 in kona-space-app.md).
+// The Live kind of mockup (decision 94 in kona-app.md).
 //
 // A Draw mockup is a folder of plain files. A Live mockup is the project's REAL program: its card holds only a recipe, the `live` part of `mockup.json`, which says how the program
 // starts (a command, a port, where it runs, an optional setup command that makes a throwaway database). The sheet shows the running program in the same drawn device frames.

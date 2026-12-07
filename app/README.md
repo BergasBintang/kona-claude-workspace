@@ -1,6 +1,6 @@
 # Kona (the app)
 
-A Tauri 2 desktop app: a Rust core (`src-tauri/`) and a React and TypeScript screen (`src/`). It starts the real `claude` program, one per session, and shows what it streams. The plan is in `../kona-space-app.md`, the look in `../docs/DESIGN.md`.
+A Tauri 2 desktop app: a Rust core (`src-tauri/`) and a React and TypeScript screen (`src/`). It starts the real `claude` program, one per session, and shows what it streams. The plan is in `../kona-app.md`, the look in `../docs/DESIGN.md`.
 
 ## Run it
 

@@ -1,4 +1,4 @@
-// The meeting chat (decision 78 of kona-space-app.md): one chat for a whole run, in which what each person says piles up in the order it was said, as in a group chat. Behind it every
+// The meeting chat (decision 78 of kona-app.md): one chat for a whole run, in which what each person says piles up in the order it was said, as in a group chat. Behind it every
 // person is still their own session; this file turns the steps of a run and their sessions into the lines of the one chat. A step that is being worked on reads from its live session;
 // a step that is over reads from the lines saved with it, so the chat can be read again after Kona was closed. The sums are here so they can be tested.
 import type { Item, Session } from "./sessions.ts";
