@@ -304,15 +304,15 @@ export function Board({ project, roles, state, view, onFail, onStart, onOpenSess
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 px-8 pt-7 pb-4">
         <div className="flex min-w-0 items-center gap-3"><h1 className="m-0 truncate text-[20px] leading-7 font-bold">{project.name}</h1><Help title="Board"><p className="m-0">Tickets are plain files in the project's hidden .kona folder.</p></Help></div>
         <div className="flex flex-wrap items-center gap-3">
-          {view === "flow" && looseCount >= 3 && suggest === null && <Button variant="quiet" onClick={() => setSuggest({ stage: "ask" })}>Suggest links</Button>}
-          {view === "flow" && finishedCount > 0 && <Button variant="quiet" on={showFinished} aria-pressed={showFinished} title={`${finishedCount} ${finishedCount === 1 ? "ticket" : "tickets"} in chains where every ticket is done. Press to ${showFinished ? "hide" : "show"} them.`} onClick={() => setShowFinished((v) => !v)}>{showFinished ? "Done chains: shown" : "Done chains: hidden"}</Button>}
           {view === "flow" && (tickets?.length ?? 0) > 0 && (
             <div role="group" aria-label="Zoom" className="flex items-center gap-1.5">
-              <IconButton icon="zoomOut" label="Zoom out" disabled={flowScale <= FLOW_MIN_ZOOM + 0.005} onClick={() => setFlowZoom(Math.max(FLOW_MIN_ZOOM, flowScale / 1.25))} />
-              <IconButton icon="zoomIn" label="Zoom in" disabled={flowScale >= FLOW_MAX_ZOOM - 0.005} onClick={() => setFlowZoom(Math.min(FLOW_MAX_ZOOM, flowScale * 1.25))} />
-              <IconButton icon="centre" label={flowAtAll && flowFit < 0.995 ? "Back to a readable size" : "Fit all of the flow in the window"} disabled={flowFit >= 0.995 && flowAtAll} onClick={() => setFlowZoom(flowAtAll ? null : flowFit)} />
+              <IconButton icon="zoomOut" label="Zoom out" disabled={flowScale <= FLOW_MIN_ZOOM + 0.005} onClick={() => setFlowZoom(Math.max(FLOW_MIN_ZOOM, flowScale / 1.25))} className="h-12!" />
+              <IconButton icon="zoomIn" label="Zoom in" disabled={flowScale >= FLOW_MAX_ZOOM - 0.005} onClick={() => setFlowZoom(Math.min(FLOW_MAX_ZOOM, flowScale * 1.25))} className="h-12!" />
+              <IconButton icon="centre" label={flowAtAll && flowFit < 0.995 ? "Back to a readable size" : "Fit all of the flow in the window"} disabled={flowFit >= 0.995 && flowAtAll} onClick={() => setFlowZoom(flowAtAll ? null : flowFit)} className="h-12!" />
             </div>
           )}
+          {view === "flow" && looseCount >= 3 && suggest === null && <Button variant="quiet" onClick={() => setSuggest({ stage: "ask" })}>Suggest links</Button>}
+          {view === "flow" && finishedCount > 0 && <Button variant="quiet" on={showFinished} aria-pressed={showFinished} title={`${finishedCount} ${finishedCount === 1 ? "ticket" : "tickets"} in chains where every ticket is done. Press to ${showFinished ? "hide" : "show"} them.`} onClick={() => setShowFinished((v) => !v)}>{showFinished ? "Done chains: shown" : "Done chains: hidden"}</Button>}
           <Button onClick={() => setOpenId("")}>New ticket</Button>
         </div>
       </div>

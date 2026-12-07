@@ -6,6 +6,7 @@ mod brain;
 mod brain_search;
 mod bucket;
 mod connectors;
+mod crossmove;
 mod files;
 mod job;
 mod journey_scan;
@@ -233,27 +234,49 @@ async fn relocate_project(app: AppHandle, projects: State<'_, Projects>, account
     let (o, n) = (old.clone(), folder.clone());
     let mut follow = tauri::async_runtime::spawn_blocking(move || moveproject::follow(&o, &n, &dirs, moveproject::claude_is_running(), &*say)).await.map_err(|e| e.to_string())?;
     follow.cost_rows = sessions.ledger.move_folder(&old, &folder);
-    Ok(moveproject::MoveReport { project, old, new: folder, moved: false, follow })
+    Ok(moveproject::MoveReport { project, old, new: folder, moved: false, copied: false, follow })
 }
 
-/// Move the project's whole folder into another folder (the same drive), then follow it. The rename is one step and is checked; if it fails, or Kona cannot save the new place, the folder
-/// is put back and nothing else changed. What follows never undoes the move (see moveproject.rs).
+/// What a move into this folder would do, before it is asked for: the refusals, and for another drive how many files, how much room it needs and how much there is. Nothing is written.
+#[tauri::command]
+async fn plan_move(app: AppHandle, id: String, parent: String) -> Result<moveproject::MovePlan, String> {
+    tauri::async_runtime::spawn_blocking(move || { let projects = app.state::<Projects>(); moveproject::plan_move(&projects, &id, std::path::Path::new(&parent), &crossmove::Dev::read()) }).await.map_err(|e| e.to_string())?
+}
+
+/// The owner pressed Stop while a project was being copied to another drive: the copy stops after the file it is on, removes itself, and nothing has changed.
+#[tauri::command]
+fn cancel_move() { crossmove::CANCEL.store(true, std::sync::atomic::Ordering::SeqCst); }
+
+/// Erase the old folder that a move to another drive left behind (the window does not say which path: Kona remembers it).
+#[tauri::command]
+async fn erase_old_folder(app: AppHandle, sessions: State<'_, Sessions>, id: String) -> Result<moveproject::Erased, String> {
+    let running = { let projects = app.state::<Projects>(); let here = projects.all().into_iter().find(|p| p.id == id).map(|p| sessions.running_in(&p.folder)).unwrap_or(0); here + crossmove::old_of(&id).map(|o| sessions.running_in(&o)).unwrap_or(0) };
+    tauri::async_runtime::spawn_blocking(move || { let projects = app.state::<Projects>(); moveproject::erase_old(&projects, &id, running) }).await.map_err(|e| e.to_string())?
+}
+
+/// Move the project's whole folder into another folder, then follow it. On the same drive the rename is one step and is checked; to another drive the folder is copied, checked and switched to (see
+/// crossmove.rs), and the old folder stays. If anything fails, or Kona cannot save the new place, the folder is where it was and nothing else changed. What follows never undoes the move (see moveproject.rs).
 #[tauri::command]
 async fn move_project(app: AppHandle, projects: State<'_, Projects>, accounts: State<'_, Accounts>, sessions: State<'_, Sessions>, id: String, parent: String) -> Result<moveproject::MoveReport, String> {
     let old = projects.all().into_iter().find(|p| p.id == id).ok_or("That project does not exist any more")?.folder;
     if sessions.running_in(&old) > 0 { return Err("Stop the sessions of this project first".into()); }
     let say = progress_to(&app);
     // the rename can take a moment (a big folder on a slow disk), so it is not done on the thread of the window
-    let (project, old, new) = {
-        let (handle, parent, id, say) = (app.clone(), std::path::PathBuf::from(&parent), id.clone(), say.clone());
-        tauri::async_runtime::spawn_blocking(move || { let projects = handle.state::<Projects>(); moveproject::move_folder(&projects, &id, &parent, &*say) }).await.map_err(|e| e.to_string())??
+    crossmove::CANCEL.store(false, std::sync::atomic::Ordering::SeqCst);
+    let (project, old, new, copied) = {
+        let (handle, parent, id, say, from) = (app.clone(), std::path::PathBuf::from(&parent), id.clone(), say.clone(), old.clone());
+        tauri::async_runtime::spawn_blocking(move || {
+            let projects = handle.state::<Projects>();
+            if moveproject::is_across(std::path::Path::new(&from), &parent) { moveproject::move_across(&projects, &id, &parent, &*say, &crossmove::CANCEL, &crossmove::Dev::read()).map(|(a, b, c)| (a, b, c, true)) }
+            else { moveproject::move_folder(&projects, &id, &parent, &*say).map(|(a, b, c)| (a, b, c, false)) }
+        }).await.map_err(|e| e.to_string())??
     };
     let dirs: Vec<String> = accounts.all().into_iter().filter_map(|a| a.config_dir).collect();
     let (o2, n2) = (old.clone(), new.clone());
     let mut follow = tauri::async_runtime::spawn_blocking(move || moveproject::follow(&o2, &n2, &dirs, moveproject::claude_is_running(), &*say)).await.map_err(|e| e.to_string())?;
     follow.cost_rows = sessions.ledger.move_folder(&old, &new);
     eprintln!("project moved: {} conversations copied, {} cost rows moved, {} tickets fixed", follow.conversations, follow.cost_rows, follow.tickets_fixed);
-    Ok(moveproject::MoveReport { project, old, new, moved: true, follow })
+    Ok(moveproject::MoveReport { project, old, new, moved: true, copied, follow })
 }
 
 /// Try again to copy the settings Claude Code keeps for the old place to the new one (they were left because Claude Code was open). Returns (state, note).
@@ -1263,7 +1286,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![relocate_project, move_project, carry_claude_settings, cost_hours, read_skill_files, save_skill_folder, default_role_kit, apply_default_tree, check_claude, save_tool, delete_tool, read_skill, write_skill, delete_skill, start_session, send_message, answer_permission, interrupt_session, stop_session, list_projects, add_project, remove_project, set_project_group, set_project_sessions, rename_project, cost_rows, set_project_account, get_settings, set_settings, backup_now, list_backups, delete_backup, earlier_sessions, ssh_list, ssh_save, ssh_remove, ssh_fingerprints, ssh_key_state, session_transcript, write_note_with_haiku, office_say, mockup_ticket_draft, note_check, link_suggest, brain_load, brain_save, brain_delete, brain_wanted, brain_wanted_add, brain_wanted_remove, leftovers, leftover_stop, leftover_ignore, session_temp, session_temp_clean, worktree_status, worktree_overview, worktree_merge, worktree_remove, list_tickets, create_ticket, update_ticket, remove_ticket, get_persona, save_persona, persona_prompt, default_persona, list_tools, check_tools, project_hints, list_roles, save_role, reset_role, skill_catalog, computer_skills, import_skill, skill_folder, role_kits, save_role_kit, worker_overrides, save_worker_override, mcp_catalog, mcp_status_save, mcp_set_on, mcp_set_roles, mcp_remove, workflow_list, workflow_save, workflow_delete, run_list, run_save, run_delete, office_map_load, office_map_save, office_map_reset, workflow_start, list_accounts, add_account, rename_account, remove_account, account_status, sign_in_account, list_dir, git_marks, read_file, mock_base, mock_cards, mock_files, project_claim, project_release, projects_taken, live_base, live_status, live_start, live_stop, live_data, live_delete_data, live_accounts, journey_markers, journey_check, brain_chat, mock_page_text, terminal::term_open, terminal::term_write, terminal::term_resize, terminal::term_close, terminal::term_close_all, terminal::term_buttons_load, terminal::term_buttons_save])
+        .invoke_handler(tauri::generate_handler![relocate_project, move_project, plan_move, cancel_move, erase_old_folder, carry_claude_settings, cost_hours, read_skill_files, save_skill_folder, default_role_kit, apply_default_tree, check_claude, save_tool, delete_tool, read_skill, write_skill, delete_skill, start_session, send_message, answer_permission, interrupt_session, stop_session, list_projects, add_project, remove_project, set_project_group, set_project_sessions, rename_project, cost_rows, set_project_account, get_settings, set_settings, backup_now, list_backups, delete_backup, earlier_sessions, ssh_list, ssh_save, ssh_remove, ssh_fingerprints, ssh_key_state, session_transcript, write_note_with_haiku, office_say, mockup_ticket_draft, note_check, link_suggest, brain_load, brain_save, brain_delete, brain_wanted, brain_wanted_add, brain_wanted_remove, leftovers, leftover_stop, leftover_ignore, session_temp, session_temp_clean, worktree_status, worktree_overview, worktree_merge, worktree_remove, list_tickets, create_ticket, update_ticket, remove_ticket, get_persona, save_persona, persona_prompt, default_persona, list_tools, check_tools, project_hints, list_roles, save_role, reset_role, skill_catalog, computer_skills, import_skill, skill_folder, role_kits, save_role_kit, worker_overrides, save_worker_override, mcp_catalog, mcp_status_save, mcp_set_on, mcp_set_roles, mcp_remove, workflow_list, workflow_save, workflow_delete, run_list, run_save, run_delete, office_map_load, office_map_save, office_map_reset, workflow_start, list_accounts, add_account, rename_account, remove_account, account_status, sign_in_account, list_dir, git_marks, read_file, mock_base, mock_cards, mock_files, project_claim, project_release, projects_taken, live_base, live_status, live_start, live_stop, live_data, live_delete_data, live_accounts, journey_markers, journey_check, brain_chat, mock_page_text, terminal::term_open, terminal::term_write, terminal::term_resize, terminal::term_close, terminal::term_close_all, terminal::term_buttons_load, terminal::term_buttons_save])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         // a Live mockup's program never outlives Kona

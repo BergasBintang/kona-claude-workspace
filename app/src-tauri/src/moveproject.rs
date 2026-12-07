@@ -1,7 +1,8 @@
-// Moving a project's whole folder (decision 124), and following it afterwards. Kona renames the folder (one atomic step on the same drive, so it either happened or it did not), checks that
+// Moving a project's whole folder (decisions 124 and 125), and following it afterwards. Kona renames the folder (one atomic step on the same drive, so it either happened or it did not), checks that
 // everything is still in it, and only then writes the new place. If any step that matters fails, the folder is put back and Kona's list is left as it was. What comes after (the conversations,
 // the costs, Git's links to its worktrees, the worktree paths in Kona's own tickets, the settings Claude Code keeps for the project, and a search for the old path written inside the project's
 // files) never undoes the move: each is reported in plain words, so the owner can see what was done and what still needs a person.
+// To ANOTHER DRIVE a rename is impossible, so the folder is copied, checked and switched to instead (crossmove.rs); the old folder is left where it was until the owner says to erase it.
 use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -42,27 +43,21 @@ pub struct MoveReport {
     pub new: String,
     /// Kona moved the folder itself (false: the owner had moved it, and Kona only followed)
     pub moved: bool,
+    /// Kona copied the folder to another drive: the old one is still there, and only the owner can say to erase it
+    pub copied: bool,
     pub follow: Follow,
 }
 
 // ---------- before the move ----------
 
-fn drive_of(p: &Path) -> String {
-    use std::path::Component;
-    match p.components().next() {
-        Some(Component::Prefix(x)) => x.as_os_str().to_string_lossy().to_lowercase(),
-        _ => String::new(),
-    }
-}
+/// Is the folder going to another volume (another drive, or a folder that is a junction into one)? Then it cannot be renamed, only copied (crossmove.rs).
+pub fn is_across(old: &Path, parent: &Path) -> bool { !crate::crossmove::same_volume(old, parent) }
 
-/// Where the folder would go: `parent\<same name>`. Refuses, in plain words, everything that could go wrong before anything is touched.
+/// Where the folder would go: `parent\<same name>`. Refuses, in plain words, everything that could go wrong before anything is touched. The same rules hold between drives.
 pub fn plan(old: &Path, parent: &Path) -> Result<PathBuf, String> {
     if !old.is_dir() { return Err("The project's folder is not there. Use Find it again instead.".into()); }
     if !parent.is_dir() { return Err("That folder does not exist.".into()); }
     let name = old.file_name().ok_or("A whole drive cannot be moved.")?;
-    if drive_of(old) != drive_of(parent) {
-        return Err("Kona moves a folder inside one drive. To change drive, copy the folder yourself in Explorer, then use Find it again here.".into());
-    }
     let dest = parent.join(name);
     let (o, p, d) = (crate::projects::norm(old), crate::projects::norm(parent), crate::projects::norm(&dest));
     if d == o { return Err("The project is already in that folder.".into()); }
@@ -117,7 +112,7 @@ fn write_whole(file: &Path, text: &str) -> Result<(), String> {
 }
 
 /// `p` written with the old prefix replaced by the new one (the part after the prefix keeps its own separators), or None when `p` is not inside the old place.
-fn remap(p: &str, old: &str, new: &str) -> Option<String> {
+pub(crate) fn remap(p: &str, old: &str, new: &str) -> Option<String> {
     let (np, no) = (crate::skills::norm_path(p), crate::skills::norm_path(old));
     if np == no { return Some(new.to_string()); }
     if !np.starts_with(&format!("{no}/")) { return None; }
@@ -136,7 +131,8 @@ fn repair_git(dir: &Path, old: &str, new: &str) -> (String, String, usize) {
             let there = PathBuf::from(t.trim()); // `<worktree>/.git`
             let Some(wt) = there.parent() else { continue };
             let wt = wt.to_string_lossy().to_string();
-            let now = if Path::new(&wt).exists() { wt.clone() } else { remap(&wt, old, new).unwrap_or(wt) };
+            // a worktree inside the old place is now inside the new one (after a copy the old one is still there, so the new one is looked for first)
+            let now = remap(&wt, old, new).filter(|n| Path::new(n).is_dir()).unwrap_or(wt);
             if Path::new(&now).is_dir() { paths.push(PathBuf::from(now)); }
         }
     }
@@ -315,6 +311,73 @@ pub fn move_folder(projects: &crate::projects::Projects, id: &str, parent: &Path
             Err(back) => format!("Kona could not save the new place ({e}), and putting the folder back failed too ({back}). It is now at {new}: use Find it again."),
         }),
     }
+}
+
+/// What the owner is told before a move: where the folder goes, and for another drive what the copy needs.
+#[derive(Serialize)]
+pub struct MovePlan {
+    pub dest: String,
+    pub across: bool,
+    pub copy: Option<crate::crossmove::Plan>,
+}
+
+/// The refusals and, for another drive, the count and the room needed. Nothing is written.
+pub fn plan_move(projects: &crate::projects::Projects, id: &str, parent: &Path, dev: &crate::crossmove::Dev) -> Result<MovePlan, String> {
+    let old = projects.all().into_iter().find(|p| p.id == id).ok_or("That project does not exist any more")?.folder;
+    let dest = plan(Path::new(&old), parent)?;
+    if !is_across(Path::new(&old), parent) { return Ok(MovePlan { dest: dest.to_string_lossy().to_string(), across: false, copy: None }); }
+    let (copy, _) = crate::crossmove::prepare(Path::new(&old), &dest, dev, &std::sync::atomic::AtomicBool::new(false))?;
+    Ok(MovePlan { dest: dest.to_string_lossy().to_string(), across: true, copy: Some(copy) })
+}
+
+/// The move to another drive: check the room, copy, look at the copy, put it in place, write the new place. Until the copy is in place the old folder and Kona's list are untouched; if the
+/// new place cannot be written, the copy is removed again. The old folder is never changed: it is remembered, so the owner can erase it afterwards (`erase_old`).
+pub fn move_across(projects: &crate::projects::Projects, id: &str, parent: &Path, progress: &dyn Fn(&str, &str), cancel: &std::sync::atomic::AtomicBool, dev: &crate::crossmove::Dev) -> Result<(crate::projects::Project, String, String), String> {
+    let old = projects.all().into_iter().find(|p| p.id == id).ok_or("That project does not exist any more")?.folder;
+    let dest = plan(Path::new(&old), parent)?;
+    progress("space", "start");
+    let (_, sc) = crate::crossmove::prepare(Path::new(&old), &dest, dev, cancel)?;
+    progress("space", "done");
+    crate::crossmove::copy_to(Path::new(&old), &dest, &sc, &crate::crossmove::Ctl { cancel, say: progress, dev: *dev })?;
+    let new = dest.to_string_lossy().to_string();
+    progress("save", "start");
+    match projects.relocate(id, &new) {
+        Ok((project, _)) => { progress("save", "done"); crate::crossmove::remember_old(id, &old); Ok((project, old, new)) }
+        Err(e) => {
+            let left = crate::crossmove::remove_tree(&dest);
+            Err(format!("Kona could not save the new place ({e}). The copy was removed and the project is where it was.{}", if left.is_empty() { String::new() } else { format!(" The copy could not be removed completely: it is at {new}; it is safe to delete.") }))
+        }
+    }
+}
+
+/// What erasing the old folder did.
+#[derive(Serialize, Debug)]
+pub struct Erased {
+    pub old: String,
+    /// the folder is gone
+    pub gone: bool,
+    /// what could not be erased (a program has it open, or Windows said no), each as a sentence
+    pub failed: Vec<String>,
+}
+
+/// Erase the folder a move to another drive left behind. Only that folder, only when the project is now somewhere else and that place is there, never a folder that holds (or is) a project
+/// Kona knows, and never while a session of the project is running. The window does not say which path: Kona remembers it.
+pub fn erase_old(projects: &crate::projects::Projects, id: &str, running: usize) -> Result<Erased, String> {
+    let old = crate::crossmove::old_of(id).ok_or("Kona has no old folder left to erase for this project.")?;
+    if running > 0 { return Err("Stop the sessions of this project first".into()); }
+    let all = projects.all();
+    let now = all.iter().find(|p| p.id == id).ok_or("That project does not exist any more")?.folder.clone();
+    let o = crate::projects::norm(Path::new(&old));
+    if o.len() <= 3 { return Err("That is a whole drive. Kona will not erase it.".into()); }
+    if let Some(p) = all.iter().find(|p| { let f = crate::projects::norm(Path::new(&p.folder)); f == o || f.starts_with(&format!("{o}/")) }) {
+        return Err(format!("{} is, or is inside, the old folder. Kona keeps it.", p.name));
+    }
+    if !Path::new(&now).is_dir() { return Err("The project's new folder is not there, so Kona keeps the old one.".into()); }
+    if !Path::new(&old).exists() { crate::crossmove::forget_old(id); return Ok(Erased { old, gone: true, failed: vec![] }); }
+    let failed = crate::crossmove::remove_tree(Path::new(&old));
+    let gone = !Path::new(&old).exists();
+    if gone { crate::crossmove::forget_old(id); }
+    Ok(Erased { old, gone, failed })
 }
 
 /// Everything that follows a folder to its new place (the conversations, Git's worktrees, tickets, Claude Code's settings, the search); `progress` is told each step. The costs are moved by the
@@ -572,5 +635,137 @@ mod tests {
         assert_eq!(now["oauthAccount"]["e"], "x");
         assert_eq!(said.borrow().as_slice(), ["history:start", "history:done", "git:start", "git:done", "tickets:start", "tickets:done", "claude:start", "claude:done", "scan:start", "scan:done"], "every step said what it was doing");
         let _ = fs::remove_dir_all(&root);
+    }
+
+    // ---------- to another drive ----------
+
+    fn log() -> (std::cell::RefCell<Vec<String>>, ) { (std::cell::RefCell::new(Vec::new()), ) }
+
+    #[test]
+    fn a_project_goes_to_another_drive_with_its_git_worktrees_tickets_and_conversations_and_the_old_folder_is_erased_only_on_request() {
+        if !git_ok() { return; }
+        let root = temp("across");
+        let (far, real_drive) = match crate::crossmove::other_drive_dir("across") { Some(d) => (d, true), None => (root.join("far"), false) };
+        fs::create_dir_all(&far).unwrap();
+        let base = root.join("kona-data");
+        fs::create_dir_all(&base).unwrap();
+        let proj = root.join("work").join("app");
+        fs::create_dir_all(&proj).unwrap();
+        git(&proj, &["init", "-q"]);
+        put(&proj, "a.txt", "one");
+        put(&proj, "start.ps1", &format!("cd {}\n", proj.display()));
+        git(&proj, &["add", "."]);
+        git(&proj, &["commit", "-q", "-m", "first"]);
+        let wt_in = proj.join(".kona").join("worktrees").join("T-0001");
+        fs::create_dir_all(wt_in.parent().unwrap()).unwrap();
+        git(&proj, &["worktree", "add", "-q", "-b", "feat-in", wt_in.to_str().unwrap()]);
+        let wt_out = root.join("work").join("outside-worktree");
+        git(&proj, &["worktree", "add", "-q", "-b", "feat-out", wt_out.to_str().unwrap()]);
+        put(&proj, ".kona/tickets/T-0001.md", &format!("---\nid: T-0001\nworktree: {}\n---\n", wt_in.display()));
+        let projects = crate::projects::Projects::load(&base);
+        let id = projects.add(&proj.to_string_lossy(), Some("Across".into()), None, None).unwrap().project.id;
+        let login = root.join("login");
+        put(&login.join("projects").join(&crate::summary::slug(&proj.to_string_lossy())), "a.jsonl", "{}\n");
+
+        // the plan says it is another drive (when this PC has one), counts the folder, and writes nothing
+        let planned = plan_move(&projects, &id, &far, &crate::crossmove::Dev::default()).unwrap();
+        assert_eq!(planned.across, real_drive, "another drive means a copy");
+        if real_drive {
+            let c = planned.copy.as_ref().unwrap();
+            assert!(c.files > 10 && c.need > c.bytes && c.free > c.need, "{c:?}");
+            assert!(!far.join("app").exists() && !far.join("app.kona-moving").exists(), "the plan wrote nothing");
+        }
+
+        let (said,) = log();
+        let say = |s: &str, st: &str| { if !st.starts_with("progress") { said.borrow_mut().push(format!("{s}:{st}")); } };
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let (project, old, new) = move_across(&projects, &id, &far, &say, &cancel, &crate::crossmove::Dev::default()).unwrap();
+        assert_eq!(new, far.join("app").to_string_lossy());
+        assert_eq!(project.folder, new);
+        assert_eq!(said.borrow().as_slice(), ["space:start", "space:done", "copy:start", "copy:done", "verify:start", "verify:done", "switch:start", "switch:done", "save:start", "save:done"]);
+        assert!(proj.join("a.txt").is_file() && proj.join(".git").exists() && wt_in.is_dir(), "the old folder is as it was");
+        assert!(far.join("app").join("a.txt").is_file() && !far.join("app.kona-moving").exists());
+        assert_eq!(crate::crossmove::old_of(&id).as_deref(), Some(old.as_str()), "Kona remembers the old folder, to offer to erase it");
+        assert_eq!(crate::worktrees::git(&far.join("app"), &["status", "--short"]).unwrap().trim(), "", "Git sees the copy as clean (the times were kept)");
+
+        // what follows
+        let dirs = vec![login.to_string_lossy().to_string()];
+        let f = follow(&old, &new, &dirs, true, &|_, _| {});
+        assert_eq!((f.conversations, f.tickets_fixed, f.git.as_str(), f.worktrees), (1, 1, "repaired", 2), "{f:?}");
+        let new_in = far.join("app").join(".kona").join("worktrees").join("T-0001");
+        assert!(crate::worktrees::git(&new_in, &["status", "--short"]).is_ok() && crate::worktrees::git(&new_in, &["branch", "--show-current"]).unwrap().trim() == "feat-in", "the worktree inside works, from the new place");
+        assert!(crate::worktrees::git(&wt_out, &["status", "--short"]).is_ok(), "the worktree outside works");
+        let listed = crate::worktrees::git(&far.join("app"), &["worktree", "list", "--porcelain"]).unwrap().to_lowercase().replace('\\', "/");
+        assert!(!listed.contains(&proj.to_string_lossy().to_lowercase().replace('\\', "/")), "the repository no longer names the old place: {listed}");
+        assert!(fs::read_to_string(far.join("app").join(".kona/tickets/T-0001.md")).unwrap().contains(&format!("worktree: {}", new_in.display())));
+        assert!(fs::read_to_string(proj.join(".kona/tickets/T-0001.md")).unwrap().contains(&wt_in.to_string_lossy().to_string()), "the old folder's ticket is untouched");
+
+        // erasing the old folder: refused while a session runs, refused for a project nobody left behind, refused while another project sits inside it
+        assert!(erase_old(&projects, "nobody", 0).unwrap_err().contains("no old folder"));
+        assert!(erase_old(&projects, &id, 1).unwrap_err().contains("Stop the sessions"));
+        fs::create_dir_all(proj.join("inner")).unwrap();
+        let inner = projects.add(&proj.join("inner").to_string_lossy(), Some("Inner".into()), None, None).unwrap().project.id;
+        assert!(erase_old(&projects, &id, 0).unwrap_err().contains("Inner is, or is inside"), "a project Kona knows is never erased with it");
+        projects.remove(&inner).unwrap();
+        assert!(proj.join("a.txt").is_file(), "all those refusals changed nothing");
+        let e = erase_old(&projects, &id, 0).unwrap();
+        assert!(e.gone && e.failed.is_empty() && !proj.exists(), "{:?}", e.failed);
+        assert!(crate::crossmove::old_of(&id).is_none());
+        assert!(erase_old(&projects, &id, 0).is_err(), "nothing is left to erase");
+        // and the project works without its old folder
+        assert!(crate::worktrees::git(&far.join("app"), &["log", "--oneline"]).unwrap().contains("first"));
+        assert!(crate::worktrees::git(&new_in, &["status", "--short"]).is_ok() && crate::worktrees::git(&wt_out, &["status", "--short"]).is_ok());
+        assert_eq!(fs::read_to_string(far.join("app").join("a.txt")).unwrap(), "one");
+        let _ = fs::remove_dir_all(&root);
+        let _ = crate::crossmove::remove_tree(&far);
+    }
+
+    #[test]
+    fn a_copy_whose_new_place_cannot_be_saved_is_removed_and_the_project_stays_where_it_was() {
+        let root = temp("across-revert");
+        let base = root.join("kona-data");
+        fs::create_dir_all(&base).unwrap();
+        let proj = root.join("work").join("app");
+        put(&proj, "src/a.txt", "a");
+        put(&proj, ".kona/tickets/T-0001.md", "x");
+        let far = root.join("far");
+        fs::create_dir_all(&far).unwrap();
+        let projects = crate::projects::Projects::load(&base);
+        let id = projects.add(&proj.to_string_lossy(), Some("Revert".into()), None, None).unwrap().project.id;
+        fs::remove_file(base.join("projects.json")).unwrap();
+        fs::create_dir(base.join("projects.json")).unwrap(); // Kona's list cannot be written
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let err = move_across(&projects, &id, &far, &|_, _| {}, &cancel, &crate::crossmove::Dev::default()).err().expect("it must fail");
+        assert!(err.contains("The copy was removed and the project is where it was"), "{err}");
+        assert!(!far.join("app").exists() && !far.join("app.kona-moving").exists(), "no copy is left");
+        assert!(proj.join("src").join("a.txt").is_file(), "the old folder is whole");
+        assert_eq!(projects.all()[0].folder, proj.to_string_lossy(), "and the list says so");
+        assert!(crate::crossmove::old_of(&id).is_none(), "nothing is remembered for erasing");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_same_refusals_hold_between_drives_and_a_link_back_into_the_folder_is_seen_through() {
+        let root = temp("across-plan");
+        let proj = root.join("app");
+        put(&proj, "inner/x.txt", "x");
+        // a folder that is a link to a place inside the project is the project itself, whatever it is called
+        let link = root.join("alias");
+        crate::crossmove::make_junction_for_tests(&link, &proj.join("inner")).unwrap();
+        assert!(plan(&proj, &link).unwrap_err().contains("into itself"), "through a junction");
+        // the other drive does not turn a refusal into a copy
+        if let Some(far) = crate::crossmove::other_drive_dir("across-plan") {
+            assert!(plan(&proj, &far).is_ok(), "another drive is no longer refused");
+            let drive_root = far.ancestors().last().unwrap().to_path_buf();
+            assert_eq!(plan(&proj, &drive_root).unwrap(), drive_root.join("app"), "the top of a drive is a place a project can go");
+            fs::create_dir_all(far.join("app")).unwrap();
+            assert!(plan(&proj, &far).unwrap_err().contains("already something called app"));
+            assert!(is_across(&proj, &far) && !is_across(&proj, &root));
+            let into_other = root.join("goes-to-other-drive");
+            crate::crossmove::make_junction_for_tests(&into_other, &far).unwrap();
+            assert!(is_across(&proj, &into_other), "a junction into another drive is another drive, though its letter is this one's");
+            let _ = crate::crossmove::remove_tree(&far);
+        }
+        let _ = crate::crossmove::remove_tree(&root);
     }
 }

@@ -41,3 +41,11 @@ test("a long list is cut and says how many more", () => {
 test("with no file found the prompt still asks for a look", () => {
   assert.ok(movePrompt({ old: "a", new: "b", follow: follow() }).includes("found no file with the old path"));
 });
+
+test("a copy to another drive says so, and says the old folder is still there", () => {
+  const l = moveLines({ moved: true, copied: true, old: "D:\old\app", new: "C:\new\app", follow: follow() });
+  assert.ok(l[0].text.includes("C:\new\app") && l[0].text.includes("copied all of it to the other drive") && l[0].text.includes("checked the copy"));
+  assert.ok(!l[0].text.includes("Kona moved all of it"));
+  assert.deepEqual(l[1], { text: "The old folder at D:\old\app is still there and was not changed. Erase it below when you have looked at the new one.", state: "waiting" });
+  assert.ok(l.some((x) => x.text === "No file in the project still has the old path."));
+});

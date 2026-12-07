@@ -2,6 +2,13 @@
 
 Newest first. How versions are named: `docs/VERSIONING.md`.
 
+## 0.57.0, 2026-12-07
+
+A project can be moved to another drive, and the Brain notes, the top bar, the Brain map and the Board work better in half of the screen.
+
+- **Move to another drive (decision 125).** "Move to another folder" now also goes from one drive to another (D: to C:, or back). Windows cannot rename a folder onto another drive, so Kona counts the folder, checks the other drive has room, copies everything into a temporary folder next to the final place, checks the copy against the old folder item by item, puts it in place with one rename, and only then writes the new place. The question before it says how many files and how much room, and the dialog counts the copy as it goes, with a Stop button. If anything fails, or you press Stop, the partial copy is removed and nothing has changed. The old folder is never touched: the finished dialog offers Erase the old folder (asks first, does not use the Recycle Bin, names what a program still holds open). Junctions, read-only and hidden files, very long paths, names Windows would shorten and extra data streams are kept.
+- **Half of the screen.** On the Brain notes the title of a note and its buttons no longer squeeze each other (the buttons drop under the title), and the tray of open pages in the top bar keeps room for its tabs. The Brain map's zoom buttons are the same three icons as everywhere else, and on the Board the zoom icons come first in the row and are as tall as the buttons beside them.
+
 ## 0.56.0, 2026-12-04
 
 A project's folder can be moved from inside Kona, a folder that has gone is noticed, Remove can erase what Kona keeps, the lines of the Journey and the Flow page no longer pass behind a box, and the Brain map draws a line only for the dot you pick.

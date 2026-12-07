@@ -126,8 +126,8 @@ export function NoteView({ projectId, accountId, brain, note, draftTitle, onOpen
 
   return (
     <div className={`flex flex-col gap-5 ${note && !editing ? "min-h-0 flex-1" : ""}`}>
-      <div className="flex items-start justify-between gap-4">
-        <div className="flex min-w-0 flex-col gap-2">
+      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
+        <div className="flex min-w-0 flex-[1_1_20rem] flex-col gap-2">
           <h2 className="m-0 text-[26px] leading-[34px] font-bold">{fresh ? "New note" : note!.title}</h2>
           {note && (
             <div className="flex flex-wrap items-center gap-2">
@@ -144,7 +144,7 @@ export function NoteView({ projectId, accountId, brain, note, draftTitle, onOpen
           )}
         </div>
         {note && !editing && (
-          <div className="flex shrink-0 gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button variant="ghost" small onClick={reader.toggleFind} aria-pressed={reader.finding} title="Find on this page (Ctrl+F)">Find</Button>
             {others.length > 0 && <Button variant="ghost" small onClick={() => setCheck({ stage: "ask" })} title="Ask whether this note disagrees with the notes it is linked with">Check for conflicts</Button>}
             <Button variant="ghost" small onClick={() => setRendered((r) => !r)} aria-pressed={rendered}>{rendered ? "Show the text" : "Show it as a page"}</Button>

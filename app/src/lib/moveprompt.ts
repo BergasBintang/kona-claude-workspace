@@ -7,9 +7,11 @@ export type Line = { text: string; state: "done" | "waiting" | "left" };
 const files = (n: number) => `${n} ${n === 1 ? "file" : "files"}`;
 
 /** The lines of the announcement, one for each thing that was done or still needs someone. */
-export function moveLines(r: Pick<MoveReport, "moved" | "new" | "follow">): Line[] {
+export function moveLines(r: Pick<MoveReport, "moved" | "new" | "follow"> & Partial<Pick<MoveReport, "copied" | "old">>): Line[] {
   const f = r.follow;
-  const out: Line[] = [{ text: r.moved ? `The folder is now at ${r.new}. Kona moved all of it, with its Git history and its .kona folder.` : `Kona now points at ${r.new}.`, state: "done" }];
+  const first = r.copied ? `The folder is now at ${r.new}. Kona copied all of it to the other drive, with its Git history and its .kona folder, checked the copy against the old folder, and switched the project to it.` : r.moved ? `The folder is now at ${r.new}. Kona moved all of it, with its Git history and its .kona folder.` : `Kona now points at ${r.new}.`;
+  const out: Line[] = [{ text: first, state: "done" }];
+  if (r.copied) out.push({ text: `The old folder${r.old ? ` at ${r.old}` : ""} is still there and was not changed. Erase it below when you have looked at the new one.`, state: "waiting" });
   if (f.conversations > 0) out.push({ text: `${f.conversations} earlier ${f.conversations === 1 ? "conversation was" : "conversations were"} copied to the new place, so History and Resume still work.`, state: "done" });
   if (f.git === "repaired") out.push({ text: f.git_note || "Git's links to its worktrees were mended.", state: "done" });
   if (f.git === "problem") out.push({ text: f.git_note, state: "left" });

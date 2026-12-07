@@ -86,8 +86,9 @@ try {
   await refused("into the folder it is already in is refused", A, /already in that folder/);
   fs.mkdirSync(path.join(Cc, "moveme"), { recursive: true });
   await refused("into a folder that already has one with its name is refused", Cc, /already something called moveme/);
-  if (otherDrive) { fs.mkdirSync(otherDrive, { recursive: true }); await refused("onto another drive is refused, with the way to do it", otherDrive, /inside one drive[\s\S]*Find it again/); }
-  else console.log("NOTE only one drive here, the other-drive refusal is covered by the Rust tests");
+  // another drive used to be refused; it is a copy now (decision 125, tests/move-across.mjs). Here only the plan is looked at: it must say so and write nothing.
+  if (otherDrive) { fs.mkdirSync(otherDrive, { recursive: true }); const pl = await invoke("plan_move", { id, parent: otherDrive }); ok("another drive is not refused: the plan says it is a copy, and counts the folder", pl.across === true && pl.copy?.files > 0 && !fs.existsSync(path.join(otherDrive, "moveme")) && same((await projectNow()).folder, P0), JSON.stringify(pl).slice(0, 200)); }
+  else console.log("NOTE only one drive here, the other-drive plan is covered by the Rust tests");
 
   // ---- something uses the folder: the move cannot happen, and nothing changes ----
   child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { cwd: P0, stdio: "ignore" });

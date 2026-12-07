@@ -9,6 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { groupCircle, type Brain } from "../../lib/brain/engine.ts";
 import { placeNames, type Box, type Placed } from "../../lib/brain/labels.ts";
 import { Button } from "../ui";
+import { IconButton } from "../Icon";
 import { findNotes } from "../../lib/brain/finder.ts";
 import { usePageActive } from "../../lib/pageactive";
 import { Chip, LAYER_WORD } from "./NoteView";
@@ -222,9 +223,11 @@ export function MapView({ brain, onOpen }: { brain: Brain; onOpen: (id: string) 
           <span className="flex items-center gap-1.5"><svg width="22" height="12" aria-hidden="true"><line x1="0" y1="6" x2="22" y2="6" stroke="var(--color-text-secondary)" strokeDasharray="4 4" /></svg>guessed</span>
           <span className="ml-auto flex items-center gap-2">
             <span className="text-text-tertiary">Drag to move, scroll to zoom</span>
-            <Button variant="quiet" small onClick={() => zoomBy(1 / 1.4)}>Zoom in</Button>
-            <Button variant="quiet" small onClick={() => zoomBy(1.4)}>Zoom out</Button>
-            <Button variant="quiet" small onClick={() => setView(null)}>Fit all</Button>
+            <span role="group" aria-label="Zoom" className="flex items-center gap-1.5">
+              <IconButton icon="zoomOut" label="Zoom out" onClick={() => zoomBy(1.4)} />
+              <IconButton icon="zoomIn" label="Zoom in" onClick={() => zoomBy(1 / 1.4)} />
+              <IconButton icon="centre" label="Fit all of the map in the window" onClick={() => setView(null)} />
+            </span>
           </span>
         </div>
       </div>

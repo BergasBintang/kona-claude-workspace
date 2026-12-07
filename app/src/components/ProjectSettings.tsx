@@ -2,11 +2,12 @@
 // The settings of Kona itself (accounts, size, updates, backups) are on the welcome page. A field saves by itself and says Saved.
 import { useEffect, useMemo, useState } from "react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { accountStatusCached, baseName, getSettings, moveProject, pickFolder, relocateProject, renameProject, setProjectAccount, setProjectGroup, setProjectSessions, type Account, type AccountStatus, type MoveReport, type Project } from "../lib/api";
+import { accountStatusCached, getSettings, moveProject, pickFolder, planMove, relocateProject, renameProject, setProjectAccount, setProjectGroup, setProjectSessions, type Account, type AccountStatus, type MovePlan, type MoveReport, type Project } from "../lib/api";
 import { Button, Glyph } from "./ui";
 import { RemoveProjectDialog } from "./RemoveProjectDialog";
 import { MovedDialog } from "./MovedDialog";
 import { beginMove, holdSteps } from "../lib/moveprogress";
+import { sizeWord } from "../lib/movesteps";
 import { Confirm } from "./Confirm";
 import { Help } from "./Help";
 import { Select } from "./pick";
@@ -25,7 +26,8 @@ export function ProjectSettings({ project, accounts, groups, runningHere, onProj
   const [error, setError] = useState<string | null>(null);
   useErrorToast(error);
   const [drop, setDrop] = useState(false);
-  const [planned, setPlanned] = useState<string | null>(null); // the folder the project would be moved into, waiting for the owner's yes
+  const [planned, setPlanned] = useState<{ parent: string; plan: MovePlan } | null>(null); // the folder the project would be moved into and what that takes, waiting for the owner's yes
+  const [counting, setCounting] = useState(false); // the folder is being counted, to say what a move to another drive takes
   const [moving, setMoving] = useState(false); // a move or a Find it again is running: the dialog shows its steps
   const [moved, setMoved] = useState<MoveReport | null>(null); // what was done, shown after a move
 
@@ -54,7 +56,11 @@ export function ProjectSettings({ project, accounts, groups, runningHere, onProj
   const move = async () => {
     const folder = await pickFolder(project.missing ? "Where is the folder now?" : "Move this project into which folder?").catch(() => null);
     if (!folder) return;
-    if (!project.missing) { setPlanned(folder); return; }
+    if (!project.missing) {
+      setError(null); setCounting(true);
+      try { setPlanned({ parent: folder, plan: await planMove(project.id, folder) }); } catch (e) { setError(String(e)); } finally { setCounting(false); }
+      return;
+    }
     setError(null);
     beginMove(false); setMoving(true);
     const t0 = Date.now();
@@ -63,9 +69,9 @@ export function ProjectSettings({ project, accounts, groups, runningHere, onProj
   };
   const doMove = async () => {
     if (!planned) return;
-    const parent = planned;
+    const { parent, plan } = planned;
     setPlanned(null); setError(null);
-    beginMove(true); setMoving(true);
+    beginMove(true, plan.across); setMoving(true);
     const t0 = Date.now();
     try { const r = await moveProject(project.id, parent); await holdSteps(t0); onProject(r.project); setMoved(r); }
     catch (e) { setError(String(e)); }
@@ -135,7 +141,7 @@ export function ProjectSettings({ project, accounts, groups, runningHere, onProj
           <div className="flex flex-wrap items-center gap-3">
             <span className="min-w-0 truncate font-mono text-[13px] leading-5 text-text-secondary" title={project.folder}>{project.folder}</span>
             {!project.missing && <Button variant="quiet" small onClick={() => void revealItemInDir(project.folder)}>Show in Explorer</Button>}
-            <Button variant="quiet" small disabled={runningHere > 0} title={runningHere > 0 ? "Stop the sessions of this project first" : undefined} onClick={() => void move()}>{project.missing ? "Find it again" : "Move to another folder…"}</Button>
+            <Button variant="quiet" small disabled={runningHere > 0 || counting} title={runningHere > 0 ? "Stop the sessions of this project first" : undefined} onClick={() => void move()}>{project.missing ? "Find it again" : counting ? "Counting the files…" : "Move to another folder…"}</Button>
           </div>
           {project.missing && <span role="status" className="flex items-center gap-2 text-[14px] leading-5 font-bold text-state-left"><Glyph state="left" size={16} />Folder not found</span>}
         </section>
@@ -149,10 +155,20 @@ export function ProjectSettings({ project, accounts, groups, runningHere, onProj
       </div>
 
       {planned && (
-        <Confirm title={`Move ${project.name}?`} confirmLabel="Move it" onConfirm={() => void doMove()} onCancel={() => setPlanned(null)}>
-          <p className="m-0">Kona moves the whole folder, with its code, its Git history and its .kona folder:</p>
-          <p className="m-0 font-mono text-[13px] leading-5 break-all text-text">{project.folder}<br />to {planned.replace(/[\\/]+$/, "")}\{baseName(project.folder)}</p>
-          <p className="m-0">Close the editors, terminals and dev servers that use it first. If anything goes wrong, the folder is put back where it was and nothing else changes.</p>
+        <Confirm title={`Move ${project.name}?`} confirmLabel={planned.plan.across ? "Copy it and move" : "Move it"} onConfirm={() => void doMove()} onCancel={() => setPlanned(null)}>
+          <p className="m-0">{planned.plan.across ? "Kona moves the whole project to another drive, with its code, its Git history and its .kona folder:" : "Kona moves the whole folder, with its code, its Git history and its .kona folder:"}</p>
+          <p className="m-0 font-mono text-[13px] leading-5 break-all text-text">{project.folder}<br />to {planned.plan.dest}</p>
+          {planned.plan.across && planned.plan.copy ? (
+            <>
+              <p className="m-0" data-move-plan>Windows cannot rename a folder onto another drive, so Kona copies it: {planned.plan.copy.files.toLocaleString("en-US")} files, {sizeWord(planned.plan.copy.bytes)}. It needs about {sizeWord(planned.plan.copy.need)} on {planned.plan.copy.drive}, which has {sizeWord(planned.plan.copy.free)} free. Then it checks the copy against the old folder, and only then switches the project to it.</p>
+              <p className="m-0">The old folder is not touched. When it is done you choose whether to erase it. You can press Stop while it copies, and nothing will have changed. {planned.plan.copy.files > 20000 ? "With this many files it can take around ten minutes, because Windows checks every new file for viruses." : "It can take a few minutes."}</p>
+              {planned.plan.copy.links > 0 && <p className="m-0">{planned.plan.copy.links} {planned.plan.copy.links === 1 ? "link" : "links"} to other folders will be made again as links in the new place.</p>}
+              {planned.plan.copy.online_only > 0 && <p className="m-0">{planned.plan.copy.online_only} {planned.plan.copy.online_only === 1 ? "file is" : "files are"} kept online only (OneDrive or the like), so copying downloads them first.</p>}
+              <p className="m-0">Close the editors, terminals and dev servers that use the folder first.</p>
+            </>
+          ) : (
+            <p className="m-0">Close the editors, terminals and dev servers that use it first. If anything goes wrong, the folder is put back where it was and nothing else changes.</p>
+          )}
         </Confirm>
       )}
       {moving && <MovedDialog report={null} onClose={() => {}} />}

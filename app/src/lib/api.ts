@@ -78,10 +78,21 @@ export const removeProject = (id: string, eraseData = false, eraseHidden = false
 /** The project is in another folder now: its conversations and costs follow it. */
 /** What was done after a project's folder changed place (see moveproject.rs). */
 export type Follow = { conversations: number; cost_rows: number; git: "none" | "unchanged" | "repaired" | "problem"; git_note: string; worktrees: number; tickets_fixed: number; claude: "none" | "carried" | "waiting" | "failed"; claude_note: string; mentions: { file: string; count: number }[]; mentions_total: number; scan_cut: boolean };
-export type MoveReport = { project: Project; old: string; new: string; /** Kona moved the folder itself (false: the owner had moved it) */ moved: boolean; follow: Follow };
+export type MoveReport = { project: Project; old: string; new: string; /** Kona moved the folder itself (false: the owner had moved it) */ moved: boolean; /** Kona copied the folder to another drive: the old one is still there until the owner erases it */ copied: boolean; follow: Follow };
+/** What a move to another drive needs (the folder counted, the room it takes, the room there is). */
+export type CopyPlan = { files: number; folders: number; links: number; bytes: number; need: number; free: number; drive: string; online_only: number };
+/** What a move into a folder would do, asked before the owner says yes (nothing is written). `copy` is there only when the folder goes to another drive. */
+export type MovePlan = { dest: string; across: boolean; copy: CopyPlan | null };
+export const planMove = (id: string, parent: string) => invoke<MovePlan>("plan_move", { id, parent });
+/** Stop a copy to another drive: it stops after the file it is on and removes what it copied. */
+export const cancelMove = () => invoke<void>("cancel_move");
+/** What erasing the old folder did (`failed`: what could not be erased, each as a sentence). */
+export type Erased = { old: string; gone: boolean; failed: string[] };
+/** Erase the old folder a move to another drive left behind. Kona remembers which folder it is. */
+export const eraseOldFolder = (id: string) => invoke<Erased>("erase_old_folder", { id });
 /** The owner moved the folder in Explorer: point the project at it, and follow it. */
 export const relocateProject = (id: string, folder: string) => invoke<MoveReport>("relocate_project", { id, folder });
-/** Move the whole folder into another folder (the same drive), then follow it. Put back, with nothing changed, if anything goes wrong. */
+/** Move the whole folder into another folder, then follow it. On the same drive it is renamed; to another drive it is copied, checked and switched to. Nothing is changed if anything goes wrong. */
 export const moveProject = (id: string, parent: string) => invoke<MoveReport>("move_project", { id, parent });
 /** Try again to copy the settings Claude Code keeps for the old place to the new one. */
 export const carryClaudeSettings = (old: string, now: string) => invoke<[string, string]>("carry_claude_settings", { old, new: now });
