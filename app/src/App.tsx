@@ -39,6 +39,8 @@ import { BOARD_TABS, type BoardView } from "./components/Board";
 import { SETTINGS_TABS, WorkerSettings, type SettingsTab } from "./components/WorkerSettings";
 import { groupNames } from "./lib/groups";
 import { Toasts } from "./components/Toasts";
+import { Tips } from "./components/Tips";
+import { CloseAsk } from "./components/CloseAsk";
 import { computerSkills, defaultRoleKit } from "./lib/api";
 import { useFreshSkills } from "./lib/newskills";
 import { toastFail, toastOk } from "./lib/toast";
@@ -557,6 +559,8 @@ export default function App() {
         </div>
         <UpdateCard running={state.order.filter((id) => state.sessions[id].run !== "ended").length} />
         <Toasts />
+        <Tips />
+        <CloseAsk />
       </div>
     );
   }
@@ -648,6 +652,8 @@ export default function App() {
         )}
         <UpdateCard running={state.order.filter((id) => state.sessions[id].run !== "ended").length} />
         <Toasts />
+        <Tips />
+        <CloseAsk />
       </div>
     </div>
   );

@@ -106,8 +106,9 @@ export function Servers({ project, roles, extra }: { project: Project; roles: Ro
   const formOpen = draft ? draft.id || "new" : "";
   useEffect(() => { if (formOpen) document.querySelector<HTMLElement>('[role="dialog"][aria-modal] input')?.focus(); }, [formOpen]);
 
-  const servers = useMemo(() => (list ?? []).filter((s) => s.kind !== "github"), [list]);
-  const repos = useMemo(() => (list ?? []).filter((s) => s.kind === "github"), [list]);
+  const byName = (a: Server, b: Server) => a.label.localeCompare(b.label, undefined, { sensitivity: "base", numeric: true }); // A to Z, not in the order they were added
+  const servers = useMemo(() => (list ?? []).filter((s) => s.kind !== "github").sort(byName), [list]);
+  const repos = useMemo(() => (list ?? []).filter((s) => s.kind === "github").sort(byName), [list]);
   const serverName = (id: string) => servers.find((x) => x.id === id)?.label ?? "A removed server";
   const roleName = (id: string) => { const r = roles.find((x) => x.id === id); return r ? roleLabel(r) : "A removed role"; };
   const save = async (s: Server) => {

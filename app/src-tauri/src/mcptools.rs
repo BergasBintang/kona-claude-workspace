@@ -208,6 +208,10 @@ fn why(stderr: &str) -> String {
 fn put_in_use(base: &Path, name: &str, pkg: &Pkg, version: &str, cwd: &Path, install: &dyn Fn(&Path, &str, &str) -> Result<(), String>) -> Result<Tool, String> {
     if !crate::roles::clean_name(name) { return Err(format!("\"{name}\" is not a valid connector name")); }
     if !clean_package(&pkg.package) || !clean_version(version) { return Err("that package or version is not valid".into()); }
+    // One install at a time: a second click (or a second window) used to erase the folder the first install was still writing into ("enoent").
+    // The second one waits, then finds the version already in use and returns at once.
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let before = kept(base, name);
     if before.as_ref().is_some_and(|t| t.version == version && definition(base, name).is_some()) { return Ok(before.unwrap()); }
     let dir = version_dir(base, name, version);
@@ -396,6 +400,28 @@ mod tests {
         assert!(!root(&base).join("shadcn").exists(), "both versions erased");
         assert!(kept(&base, "other").is_some() && definition(&base, "other").is_some(), "another tool is left alone");
         assert!(uninstall(&base, "shadcn").is_err() && uninstall(&base, "../x").is_err());
+        for d in [base, project] { let _ = fs::remove_dir_all(d); }
+    }
+
+    #[test]
+    fn two_installs_of_the_same_version_at_once_do_not_erase_each_others_folder() {
+        // a second click on Update (or a second window) used to erase the folder the first install was still writing into; npm then failed with "enoent"
+        let (base, project) = (temp("twice-base"), temp("twice-project"));
+        let slow = |dir: &Path, package: &str, version: &str| {
+            fs::create_dir_all(dir).unwrap();
+            fs::write(dir.join("marker"), "x").unwrap();
+            std::thread::sleep(Duration::from_millis(800));
+            if !dir.join("marker").exists() { return Err("the folder was erased while the install was still writing into it".to_string()); }
+            fake("ok")(dir, package, version)
+        };
+        let results: Vec<Result<Tool, String>> = std::thread::scope(|s| {
+            let first = s.spawn(|| put_in_use(&base, "shadcn", &pkg(), "4.24.1", &project, &slow));
+            std::thread::sleep(Duration::from_millis(200));
+            let second = s.spawn(|| put_in_use(&base, "shadcn", &pkg(), "4.24.1", &project, &slow));
+            vec![first.join().unwrap(), second.join().unwrap()]
+        });
+        assert!(results.iter().all(|r| r.as_ref().is_ok_and(|t| t.version == "4.24.1")), "{results:?}");
+        assert!(definition(&base, "shadcn").is_some());
         for d in [base, project] { let _ = fs::remove_dir_all(d); }
     }
 

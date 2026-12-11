@@ -2,6 +2,18 @@
 
 Newest first. How versions are named: `docs/VERSIONING.md`.
 
+## 0.59.0, 2026-12-12
+
+A second click on Update no longer breaks it, Kona draws its own hover hints and its own Close question, the MCP, server and repo lists are A to Z, and the MCP list can update everything at once.
+
+- **Update no longer fails with "enoent".** Two installs of the same version at once (a second click, or a second window) made the second one erase the folder the first was still writing into, and npm failed. Installs now go one at a time; the second waits and finds the version already in use. A new test starts two installs 0.2 s apart.
+- **Hover hints.** The grey Windows tooltip is replaced by a small paper label (flat shadow, Kona's frame colours) that appears after about a third of a second, stays inside the window and goes away when the pointer leaves or presses. It works for every hint in Kona at once (the plan chips, the icon buttons, cut-off names).
+- **Close Kona?** When conversations are open, Kona asks in its own dialog: Keep Kona open (focused, Esc) or Close anyway (red). If the page cannot answer, the system's question still appears after 1.5 seconds, so the window can always be closed. The red Close label of the Windows title bar is the system's and is unchanged.
+- **A to Z.** The MCP tools, the servers and the GitHub repos are listed by name, ignoring case, not in the order they were added. Only the screen changes; nothing saved is reordered.
+- **Update all.** When two or more kept MCP tools have a newer version, "Update all (N)…" shows beside the heading. One question lists each tool (old to new), then Kona updates them one after the other; one that does not start stays on its old version.
+- **Proof.** 201 Rust tests (1 new) and 460 JS tests passed. In the dev window (own profile folder): the hint on a real card and its removal, the Close question with one open conversation (Esc, Keep, Close anyway), the three lists A to Z on a real project, and the Update all question with the newest versions faked on the network, then Cancel (nothing installed).
+- **Not checked.** The window's real X button (the question was sent as the same event), the installed program, an Update all that really runs, and the hint at the narrowest width.
+
 ## 0.58.0, 2026-12-07
 
 An MCP tool can be kept in Kona once, for every project, and updated from the Access page.
