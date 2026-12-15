@@ -2,6 +2,17 @@
 
 Newest first. How versions are named: `docs/VERSIONING.md`.
 
+## 0.61.0, 2026-12-16
+
+Two things in the Meeting that left you stuck: "Not now" ended it, and a finished meeting had no box to write in.
+
+- **"Not now" no longer ends it.** It was saved as a final answer and the buttons disappeared. Now the chain card keeps "Make the chain" and says it was left for now, so you can still make it later.
+- **Write more after the meeting.** The box to write stays after the minutes. What you write goes to the same people, who talk one more round, and Kupa writes new minutes and, if needed, a new chain. A chain that was already made stays on the Board and is noted in the chat.
+- **A History tab.** The Meeting has two tabs in its header, Discuss and History (the dropdown is gone). History lists every meeting, newest first: the question, what it made (nothing to do, a chain made with its ticket numbers, left for now), the date, who was called and the cost. Click one to open it; Delete is on each row.
+- **Full width.** The question box of a new meeting fills the window width.
+- **Proof.** 470 JS tests passed. Two real meetings on throwaway projects in the dev window (Haiku, about 80 cents): Not now, then Make the chain (4 tickets in order, linked), then a follow-up round with new minutes, and the History tab listing it; the screens checked on a real project.
+- **Not checked.** The installed program (the dev window was used), the History row of a chain that was made, and the empty History page.
+
 ## 0.60.0, 2026-12-15
 
 A removal that stops half way can be finished, popups stay inside the window, you can select text in the chat and reply to each part, and the Meeting is a real meeting led by the secretary.

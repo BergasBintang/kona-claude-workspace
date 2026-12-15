@@ -77,6 +77,10 @@ try {
   if (hasChain) {
     const steps = await c.ev(`document.querySelectorAll('${sheet} [data-chain-step]').length`);
     ok("no ticket exists before the button is pressed", (await invoke("list_tickets", { projectId })).length === 0);
+    ok("Not now is pressed", await click("Not now"));
+    await wait(500);
+    ok("after Not now no ticket exists, and Make the chain is still offered", (await invoke("list_tickets", { projectId })).length === 0 && (await c.ev(`[...document.querySelectorAll('${sheet} [aria-label="The chain"] button')].map((b) => b.textContent.trim()).join('|')`)) === "Make the chain");
+    await shot("meeting-4b-declined.png");
     ok("Make the chain is pressed", await click("Make the chain"));
     await c.waitFor(`/Made\\./.test(document.querySelector('${sheet}')?.innerText ?? '')`, 20000, 300);
     const tix = await invoke("list_tickets", { projectId });
@@ -89,6 +93,21 @@ try {
     ok("the tickets carry the chain's name and a worker", tix.every((t) => t.workflow && t.role), JSON.stringify(tix.map((t) => [t.id, t.role, t.workflow])));
     ok("the numbers are shown on the steps", await c.ev(`[...document.querySelectorAll('${sheet} [data-chain-step]')].every((e) => /T-\\d+/.test(e.innerText))`));
     await shot("meeting-5-chain-made.png");
+    // ---- 4. the owner writes more after the meeting ended: the same people talk one more round, new minutes
+    const turnsBefore = await c.ev(`document.querySelectorAll('${sheet} [data-turn="say"]').length`);
+    ok("the box to write more is still there after the meeting", await c.ev(`!!document.querySelector('${sheet} textarea[aria-label="Say something to the meeting"]')`));
+    await c.ev(`document.querySelector('${sheet} textarea[aria-label="Say something to the meeting"]').focus(); true`);
+    await c.send("Input.insertText", { text: "One more thing: the owner does not want git or lint, only the test, the Node version and the README." }); await wait(200);
+    ok("Send to the meeting is pressed", await c.ev(`(() => { const b = document.querySelector('${sheet} button[aria-label="Send to the meeting"]'); if (!b || b.disabled) return false; b.click(); return true; })()`));
+    await wait(2500);
+    const again = await c.waitFor(`/Finished|Stopped/.test(document.querySelector('${sheet}')?.innerText ?? '') && document.querySelectorAll('${sheet} [data-turn="say"]').length > ${turnsBefore}`, 600000, 2000);
+    ok("the people talked again and the meeting finished again", again, await status());
+    ok("the new minutes are shown", await c.ev(`!!document.querySelector('${sheet} [aria-label="The minutes"]')`));
+    await shot("meeting-6-followup.png");
+    ok("the History tab is opened", await c.ev(`(() => { const b = [...document.querySelectorAll('${sheet} [role="tab"]')].find((x) => x.textContent.trim().startsWith("History")); if (!b) return false; b.click(); return true; })()`));
+    await wait(500);
+    ok("the history page lists the meeting with its result", await c.ev(`(() => { const t = document.querySelector('${sheet} [aria-label="Past meetings"]')?.innerText ?? ''; return t.includes('README') && /Chain|Nothing/.test(t); })()`), await c.ev(`document.querySelector('${sheet} [aria-label="Past meetings"]')?.innerText ?? ''`));
+    await shot("meeting-7-history.png");
   }
 } catch (e) { console.log("FAIL the test stopped: " + String(e.stack ?? e).slice(0, 700)); failed++; }
 finally {

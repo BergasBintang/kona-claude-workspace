@@ -25,7 +25,7 @@ import { Mockups } from "./components/Mockups";
 import { Kit } from "./components/Kit";
 import { Costs } from "./components/Costs";
 import { Board } from "./components/Board";
-import { Meeting } from "./components/Meeting";
+import { Meeting, MEETING_TABS, type MeetingTab } from "./components/Meeting";
 import { useMeetings } from "./lib/usemeeting";
 import { seatedOf } from "./lib/meetingrun";
 import cats from "./office/cats.json";
@@ -92,6 +92,7 @@ export default function App() {
   const guards = useRef<Record<string, Guard | null>>({}); // each sheet, shown or minimized, so it can be asked before it is closed
   const [keptAsk, setKeptAsk] = useState<{ reasons: string[]; go: () => void } | null>(null); // minimized pages that are still going, when the owner goes home
   const [brainTab, setBrainTab] = useState<BrainTab>("map");
+  const [meetingTab, setMeetingTab] = useState<MeetingTab>("discuss");
   const [boardView, setBoardViewState] = useState<BoardView>(() => { try { return localStorage.getItem("kona.board.view") === "flow" ? "flow" : "kanban"; } catch { return "kanban"; } });
   const setBoardView = (v: BoardView) => { setBoardViewState(v); try { localStorage.setItem("kona.board.view", v); } catch { /* the page works without it */ } };
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("project");
@@ -581,7 +582,7 @@ export default function App() {
       case "leftovers": return <Leftovers state={state} roles={roles} overview={loHere} folder={project?.folder}onRefresh={() => { void leftoverOverview().then(setLo); }} />;
       case "worktrees": return <Worktrees project={project} onChanged={() => {}} />;
       case "board": return <Board project={project} roles={roles} state={state} view={boardView} onFail={failNotice} onStart={startTicket} onOpenSession={(id) => openPerson(state.sessions[id]?.roleId ?? "secretary")} />;
-      case "workflows": return <Meeting project={project} roles={roles} meetings={meeting.meetings} sessions={state.sessions} dispatch={dispatch} notify={setNotice} onAsk={async (q) => { await meeting.ask(q); }} onAnswerAsk={meeting.answerAsk} onSetSeats={meeting.setSeats} onStart={meeting.start} onMore={meeting.more} onFinish={meeting.finish} onRetry={meeting.retry} onSay={meeting.say} onRemove={(id) => void meeting.remove(id)} onMakeChain={meeting.makeChain} onDecline={meeting.declineChain} />;
+      case "workflows": return <Meeting tab={meetingTab} onTab={setMeetingTab} project={project} roles={roles} meetings={meeting.meetings} sessions={state.sessions} dispatch={dispatch} notify={setNotice} onAsk={async (q) => { await meeting.ask(q); }} onAnswerAsk={meeting.answerAsk} onSetSeats={meeting.setSeats} onStart={meeting.start} onMore={meeting.more} onFinish={meeting.finish} onRetry={meeting.retry} onSay={meeting.say} onRemove={(id) => void meeting.remove(id)} onMakeChain={meeting.makeChain} onDecline={meeting.declineChain} />;
       case "costs": return <Costs project={project} roles={roles} accounts={accounts} />;
       default: return null;
     }
@@ -609,6 +610,7 @@ export default function App() {
         const brainTabs = which === "brain" ? { tabs: BRAIN_TABS, active: brainTab, onTab: (id: string) => setBrainTab(id as BrainTab), keepDraftOnTab: true }
           : which === "servers" ? { tabs: SERVERS_TABS, active: serversTab, onTab: (id: string) => setServersTab(id as ServersTab), keepDraftOnTab: true }
           : which === "board" ? { tabs: BOARD_TABS, active: boardView, onTab: (id: string) => setBoardView(id as BoardView), keepDraftOnTab: true }
+          : which === "workflows" ? { tabs: MEETING_TABS, active: meetingTab, onTab: (id: string) => setMeetingTab(id as MeetingTab), keepDraftOnTab: true }
           : which === "settings" ? { tabs: SETTINGS_TABS, active: settingsTab, onTab: (id: string) => setSettingsTab(id as SettingsTab), keepDraftOnTab: true } : {};
         return <Sheet key={key} pageKey={key} hidden={hidden} title={info?.label ?? which} {...brainTabs} onClose={() => endPage(key)} onMinimize={() => { if (hidden) return; keepShown(); }} busy={() => busyOf(key)} registry={guards} guard={sheetGuard}>{pageOf(which)}</Sheet>;
       }

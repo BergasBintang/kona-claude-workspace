@@ -3,7 +3,7 @@
 // or a chain of tickets that one button makes. Behind the chat every turn is a short session of one person; lib/usemeeting.ts moves the meeting on, lib/meetingrun.ts holds the words and the sums.
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { DEFAULT_ROUNDS, HARD_ROUNDS, MAX_SEATS, meetingWords, totalCost, type Meeting as MeetingRecord, type Seat, type Turn } from "../lib/meetingrun";
+import { DEFAULT_ROUNDS, HARD_ROUNDS, MAX_SEATS, isActive, meetingWords, totalCost, type Meeting as MeetingRecord, type Seat, type Turn } from "../lib/meetingrun";
 import { dollars, type Session } from "../lib/sessions";
 import { roleLabel, type Project, type Role } from "../lib/api";
 import { Markdown } from "./brain/Markdown";
@@ -13,7 +13,12 @@ import { IconButton } from "./Icon";
 import { Select } from "./pick";
 import { Button, Glyph, RoleMark, type GlyphState } from "./ui";
 
+export type MeetingTab = "discuss" | "history";
+export const MEETING_TABS: { id: MeetingTab; label: string }[] = [{ id: "discuss", label: "Discuss" }, { id: "history", label: "History" }];
+
 export type MeetingProps = {
+  /** the page of the sheet: the room, or the list of past meetings (the tabs sit in the sheet's header, like the other pages) */
+  tab: MeetingTab; onTab: (t: MeetingTab) => void;
   project: Project | null; roles: Role[];
   meetings: MeetingRecord[]; sessions: Record<string, Session>;
   onAsk: (question: string) => Promise<void>;
@@ -38,13 +43,21 @@ const personOf = (roles: Role[], id: string) => { const r = roles.find((x) => x.
 export function Meeting(p: MeetingProps) {
   const [picked, setPicked] = useState<string | null>(null);
   const [composing, setComposing] = useState(false);
+  const history = p.tab === "history";
+  const setHistory = (h: boolean) => p.onTab(h ? "history" : "discuss");
   const newest = p.meetings[0]?.id ?? null;
-  useEffect(() => { setPicked(null); setComposing(false); }, [newest]); // a new meeting is the one to look at
+  useEffect(() => { setPicked(null); setComposing(false); setHistory(false); }, [newest]); // a new meeting is the one to look at
   const m = p.meetings.find((x) => x.id === (picked ?? newest)) ?? null;
 
   if (!p.project) return <div className="flex flex-1 items-center justify-center text-text-tertiary">Open a project first.</div>;
-  if (!m || composing) return <Ask {...p} onCancel={m ? () => setComposing(false) : undefined} />;
-  return <Room {...p} m={m} onPick={setPicked} onNew={() => setComposing(true)} />;
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      {history
+        ? <History {...p} onOpen={(id) => { setPicked(id); setComposing(false); setHistory(false); }} onNew={() => { setHistory(false); setComposing(true); }} />
+        : !m || composing ? <Ask {...p} onCancel={m ? () => setComposing(false) : undefined} />
+        : <Room {...p} m={m} onNew={() => setComposing(true)} />}
+    </div>
+  );
 }
 
 /** The question. */
@@ -62,7 +75,7 @@ function Ask({ roles, onAsk, onCancel }: MeetingProps & { onCancel?: () => void 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto p-8">
       <div className="flex items-center gap-3">
-        <h1 className="m-0 text-[24px] leading-8 font-bold">Meeting</h1>
+        <h1 className="m-0 text-[24px] leading-8 font-bold">A new question</h1>
         <Help title="The meeting">
           <p className="m-0">Write what the meeting should find out. {chair ? `${chair.person || chair.name}, the secretary,` : "The secretary"} says who she would call and why. Nothing starts until you press Start.</p>
           <p className="m-0">The people talk in rounds, in one chat. They only look at the project and report: nobody changes a file. At the end the secretary writes the minutes, and the result is either nothing to do, or a chain of tickets that one button makes.</p>
@@ -71,9 +84,9 @@ function Ask({ roles, onAsk, onCancel }: MeetingProps & { onCancel?: () => void 
       {chair && <div className="flex items-center gap-3"><RoleMark roleId={chair.id} size={36} /><span className="text-[15px] leading-6 text-text-secondary"><b className="text-text">{roleLabel(chair)}</b> is in the chair. Tell her what the meeting should find out.</span></div>}
       <textarea value={text} onChange={(e) => setText(e.target.value)} rows={4} aria-label="What should the meeting find out?" placeholder="For example: should we move the old customer data to the new storage now, or wait?"
         onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void go(); } }}
-        className="min-h-[120px] w-full max-w-[860px] border border-line-strong bg-inset px-3.5 py-3 text-[15px] leading-6 text-text placeholder:text-text-tertiary" />
+        className="min-h-[120px] w-full border border-line-strong bg-inset px-3.5 py-3 text-[15px] leading-6 text-text placeholder:text-text-tertiary" />
       {error && <p role="alert" className="m-0 text-[14px] leading-5 text-state-left">{error}</p>}
-      <div className="flex max-w-[860px] items-center justify-between gap-3">
+      <div className="flex items-center justify-between gap-3">
         <span className="text-[13px] leading-5 text-text-tertiary">Nobody works until you press Start the meeting.</span>
         <span className="flex gap-2">{onCancel && <Button variant="quiet" onClick={onCancel}>Back</Button>}<Button onClick={() => void go()} disabled={!text.trim() || busy}>{busy ? "Asking…" : "Ask who to call"}</Button></span>
       </div>
@@ -81,7 +94,7 @@ function Ask({ roles, onAsk, onCancel }: MeetingProps & { onCancel?: () => void 
   );
 }
 
-function Room(p: MeetingProps & { m: MeetingRecord; onPick: (id: string) => void; onNew: () => void }) {
+function Room(p: MeetingProps & { m: MeetingRecord; onNew: () => void }) {
   const { m, roles, sessions } = p;
   const [confirmDelete, setConfirmDelete] = useState(false);
   useEffect(() => setConfirmDelete(false), [m.id]);
@@ -92,10 +105,7 @@ function Room(p: MeetingProps & { m: MeetingRecord; onPick: (id: string) => void
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-line-subtle px-8 py-3">
-        <div className="min-w-[220px] flex-1">
-          <Select ariaLabel="Which meeting" value={m.id} onChange={(v) => { p.onPick(v); setConfirmDelete(false); }}
-            options={p.meetings.map((x) => ({ value: x.id, label: `${x.question.slice(0, 60)} · ${when(x.startedAt)}`, hint: meetingWords(x) }))} />
-        </div>
+        <span className="min-w-[220px] flex-1 truncate text-[15px] leading-6 font-bold" title={m.question}>{m.question} <span className="font-normal text-text-tertiary">· {when(m.startedAt)}</span></span>
         <span className="flex items-center gap-2 text-[14px] leading-5 font-bold"><Glyph state={glyph} size={16} />{meetingWords(m, waitingOnYou)}</span>
         <span className="text-[13px] leading-5 text-text-secondary" title="An estimate at list price">{dollars(totalCost(m))}</span>
         <Help title="The meeting">
@@ -112,9 +122,49 @@ function Room(p: MeetingProps & { m: MeetingRecord; onPick: (id: string) => void
         <>
           <Seats m={m} roles={roles} />
           <Talk {...p} />
-          {(m.status === "running" || m.status === "more") && <Say {...p} />}
+          {(m.status === "running" || m.status === "more" || (m.status === "done" && m.seats.length > 0)) && <Say {...p} />}
         </>
       )}
+    </div>
+  );
+}
+
+/** Every meeting of the project, newest first, with what each one made. Click a row to open it. */
+function History({ meetings, onOpen, onNew, onRemove }: MeetingProps & { onOpen: (id: string) => void; onNew: () => void }) {
+  const [confirm, setConfirm] = useState<string | null>(null);
+  const result = (m: MeetingRecord) => {
+    const v = m.verdict;
+    if (m.status !== "done") return meetingWords(m);
+    if (v?.kind === "nothing") return "Nothing to do";
+    if (v?.kind === "chain") {
+      const n = `${v.steps.length} ${v.steps.length === 1 ? "ticket" : "tickets"}`;
+      if (m.chain?.state === "made") return `Chain made: ${m.chain.ids.filter(Boolean).join(" → ")}`;
+      return m.chain?.state === "declined" ? `Chain of ${n}, left for now` : `Chain of ${n}, not made yet`;
+    }
+    return "Finished";
+  };
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-line-subtle px-8 py-3">
+        <span className="flex-1 text-[13px] leading-5 text-text-tertiary">{meetings.length} {meetings.length === 1 ? "meeting" : "meetings"}, newest first</span>
+        <Button small variant="quiet" onClick={onNew}>New meeting</Button>
+      </div>
+      {meetings.length === 0 && <p className="m-0 p-8 text-[15px] leading-6 text-text-secondary">No meeting yet. The ones you hold are kept here.</p>}
+      <ul aria-label="Past meetings" className="m-0 flex min-h-0 flex-1 list-none flex-col gap-2 overflow-y-auto p-8">
+        {meetings.map((m) => {
+          const active = isActive(m);
+          return (
+            <li key={m.id} className="flex items-stretch gap-2" data-meeting={m.id}>
+              <button type="button" onClick={() => onOpen(m.id)} className="flex min-w-0 flex-1 flex-col gap-1 border border-line-subtle bg-surface-2 px-4 py-3 text-left hover:bg-surface-3">
+                <span className="line-clamp-2 text-[15px] leading-6 font-bold">{m.question}</span>
+                <span className="text-[14px] leading-5 text-text-secondary">{result(m)}</span>
+                <span className="text-[13px] leading-5 text-text-tertiary">{when(m.startedAt)} · {m.seats.map((x) => x.who.split(/[s,]+/)[0]).join(", ") || "nobody called"} · {dollars(totalCost(m))}</span>
+              </button>
+              {!active && <Button small variant={confirm === m.id ? "danger" : "ghost"} onClick={() => { if (confirm !== m.id) { setConfirm(m.id); return; } setConfirm(null); onRemove(m.id); }}>{confirm === m.id ? "Yes, delete it" : "Delete"}</Button>}
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 }
@@ -292,14 +342,13 @@ function Result({ m, roles, onMakeChain, onDecline, notify }: MeetingProps & { m
               </li>
             ))}
           </ol>
-          {!m.chain && (
+          {m.chain?.state !== "made" && (
             <div className="flex items-center justify-between gap-3">
-              <span className="text-[13px] leading-5 text-text-tertiary">Nothing is made until you press the button. Start the first ticket from the Board; the others wait their turn.</span>
-              <span className="flex gap-2"><Button variant="quiet" onClick={() => onDecline(m.id)} disabled={busy}>Not now</Button><Button onClick={() => void make()} disabled={busy}>{busy ? "Making…" : "Make the chain"}</Button></span>
+              <span className="text-[13px] leading-5 text-text-tertiary">{m.chain?.state === "declined" ? "Left for now. No ticket was made; you can still make the chain." : "Nothing is made until you press the button. Start the first ticket from the Board; the others wait their turn."}</span>
+              <span className="flex gap-2">{!m.chain && <Button variant="quiet" onClick={() => onDecline(m.id)} disabled={busy}>Not now</Button>}<Button onClick={() => void make()} disabled={busy}>{busy ? "Making…" : "Make the chain"}</Button></span>
             </div>
           )}
           {m.chain?.state === "made" && <span className="flex items-center gap-2 text-[14px] leading-5 font-bold text-state-done"><Glyph state="done" size={16} />Made. The tickets are on the Board.</span>}
-          {m.chain?.state === "declined" && <span className="flex items-center gap-2 text-[14px] leading-5 text-text-secondary"><Glyph state="stopped" size={16} />Left for now. No ticket was made.</span>}
         </div>
       )}
     </div>
@@ -315,12 +364,12 @@ function Say({ m, onSay }: MeetingProps & { m: MeetingRecord }) {
     if (/PRIVATE KEY-----/.test(t)) { setLine("The message holds the text of a private key. Keys stay in their files; give the path, never the key."); return; }
     setText("");
     const who = onSay(m.id, t);
-    setLine(who ? `${who} will speak next.` : "Everybody hears it from their next turn.");
+    setLine(m.status === "done" ? "The same people hear it and talk one more round." : who ? `${who} will speak next.` : "Everybody hears it from their next turn.");
   };
   return (
     <div className="flex shrink-0 flex-col gap-1 border-t border-line-subtle px-8 py-3">
       <div className="flex items-end gap-2">
-        <textarea value={text} onChange={(e) => setText(e.target.value)} rows={2} aria-label="Say something to the meeting" placeholder="Say something to the meeting, or start with a name to call that person"
+        <textarea value={text} onChange={(e) => setText(e.target.value)} rows={2} aria-label="Say something to the meeting" placeholder={m.status === "done" ? "Write more. The same people talk one more round and Kupa writes new minutes" : "Say something to the meeting, or start with a name to call that person"}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }}
           className="min-w-0 flex-1 border border-line-strong bg-inset px-3.5 py-2.5 text-[15px] leading-6 text-text placeholder:text-text-tertiary" />
         <IconButton icon="send" label="Send to the meeting" variant="primary" disabled={text.trim() === ""} onClick={send} />

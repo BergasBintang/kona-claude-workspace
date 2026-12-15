@@ -280,13 +280,25 @@ export function useMeetings(deps: MeetingDeps) {
   const say = useCallback((id: string, text: string): string | null => {
     const m = get(id);
     const t = text.trim();
-    if (!m || !t || !(m.status === "running" || m.status === "more")) return null;
+    if (!m || !t) return null;
+    if (m.status === "done" && m.seats.length > 0) {
+      // the meeting is over and the owner has more to say: the same people hear it and talk one more round, then the secretary writes new minutes
+      if (ref.current.some((x) => x.id !== id && isActive(x))) { d.current.notify("A meeting is already going on."); return null; }
+      for (const s of m.seats) { const b = d.current.busy(s.role); if (b) { d.current.notify(b); return null; } }
+      const was = m.chain?.state === "made" ? m.chain.ids.filter(Boolean) : [];
+      const made = was.length ? withTurn(m, { round: m.round, kind: "note", role: "", who: "", text: `The chain was made before this: ${was.join(" → ")}. They stay on the Board.`, cost: 0 }) : m;
+      commit({ ...setStatus(made, "running"), verdict: undefined, agreed: "", open: "", chain: undefined, next: undefined, callOn: [], limit: m.round + 1, error: undefined });
+      push(id, { round: m.round + 1, kind: "owner", role: "", who: "You", text: clip(t, 1000), cost: 0 });
+      void go(id);
+      return null;
+    }
+    if (!(m.status === "running" || m.status === "more")) return null;
     push(id, { round: m.round + 1, kind: "owner", role: "", who: "You", text: clip(t, 1000), cost: 0 });
     const name = /^@?([\p{L}][\p{L}'-]*)\s*[,:]?\s+/u.exec(t)?.[1].toLowerCase();
     const seat = name ? m.seats.find((s) => s.who.toLowerCase().split(/[\s,]+/)[0] === name) : undefined;
     if (seat) { commit({ ...get(id), callOn: [...get(id).callOn.filter((r) => r !== seat.role), seat.role] }); return seat.who; }
     return null;
-  }, []);
+  }, [commit, go]);
 
   const remove = useCallback(async (id: string) => {
     const m = get(id);
@@ -302,7 +314,7 @@ export function useMeetings(deps: MeetingDeps) {
   /** Make the chain: one ticket for each step, in the order of the steps (so T-0001 is step 1), then the links from each ticket to the one that carries on from it. Returns the ids in step order. */
   const makeChain = useCallback(async (id: string): Promise<string[]> => {
     const m = get(id), dep = d.current;
-    if (!dep.project || !m || m.verdict?.kind !== "chain" || m.chain) throw new Error("There is no chain to make.");
+    if (!dep.project || !m || m.verdict?.kind !== "chain" || m.chain?.state === "made") throw new Error("There is no chain to make.");
     const steps = m.verdict.steps, ids: string[] = new Array(steps.length).fill("");
     try {
       for (let i = 0; i < steps.length; i++) {
