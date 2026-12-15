@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { filterButtons, fitCount, looksSecret, type ScriptButton } from "../../lib/blocks";
 import { Confirm } from "../Confirm";
+import { useKeepInView } from "../useKeepInView";
 
 const GAP = 4;       // between two buttons, in pixels
 const MORE_W = 92;   // room kept for the More button
@@ -25,6 +26,7 @@ function MoreList({ hidden, disabled, onPick, onRemove, onClose }: { hidden: Scr
   const [query, setQuery] = useState("");
   const [at, setAt] = useState(0);
   const box = useRef<HTMLDivElement>(null);
+  useKeepInView(true, { flip: true }, box);
   const list = filterButtons(hidden, query);
   useEffect(() => { setAt(0); }, [query]);
   useEffect(() => {

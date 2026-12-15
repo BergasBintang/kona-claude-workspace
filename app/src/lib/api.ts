@@ -42,7 +42,10 @@ export type TicketPatch = Partial<{ title: string; description: string; acceptan
 export type WorktreeInfo = {
   path: string; branch: string; head: string; is_main: boolean; missing: boolean; ahead: number; behind: number; changed: number;
   conflicts: string[]; last_subject: string; last_when: string; ticket_id?: string | null; ticket_title?: string | null; running: number;
+  /** a folder Git no longer knows, left by a removal that stopped half way; `changed` counts its files */ leftover: boolean;
 };
+export type RemoveStep = { id: "check" | "folder" | "forget" | "branch"; label: string; state: "waiting" | "done" | "kept" | "skipped" | "failed"; detail: string };
+export type RemoveReport = { ok: boolean; message: string; hint: string; steps: RemoveStep[]; cleared: boolean };
 export type LeftoverItem = {
   pid: number; key: string; name: string; cmd: string; ports: number[]; session_id: string; first_seen: string; age_secs: number; left_behind: boolean; ignored: boolean;
 };
@@ -106,7 +109,7 @@ export const listTickets = (projectId: string) => invoke<TicketView[]>("list_tic
 /** Whether a note disagrees with the notes it links to: one cheap Haiku call on request (the prompt is built and cleaned in lib/brain/notecheck.ts). */
 export const linkSuggest = (projectId: string, accountId: string | null, prompt: string) => invoke<string>("link_suggest", { projectId, accountId, prompt });
 export const noteCheck = (projectId: string, accountId: string | null, prompt: string) => invoke<string>("note_check", { projectId, accountId, prompt });
-export const createTicket = (projectId: string, n: { title: string; description?: string; acceptance?: string; role?: string | null; status?: string; next?: string; own_copy?: string; hands_off_to?: string[] }) => invoke<Ticket>("create_ticket", { projectId, new: n });
+export const createTicket = (projectId: string, n: { title: string; description?: string; acceptance?: string; role?: string | null; status?: string; next?: string; own_copy?: string; hands_off_to?: string[]; workflow?: string }) => invoke<Ticket>("create_ticket", { projectId, new: n });
 export const updateTicket = (projectId: string, id: string, patch: TicketPatch) => invoke<Ticket>("update_ticket", { projectId, id, patch });
 export const removeTicket = (projectId: string, id: string) => invoke<void>("remove_ticket", { projectId, id });
 export const getPersona = () => invoke<Persona>("get_persona");
@@ -116,7 +119,7 @@ export const defaultPersona = () => invoke<Persona>("default_persona");
 export const worktreeStatus = (projectId: string, ticketId: string) => invoke<WorktreeStatus>("worktree_status", { projectId, ticketId });
 export const worktreeOverview = (projectId: string) => invoke<WorktreeInfo[]>("worktree_overview", { projectId });
 export const mergeWorktree = (projectId: string, path: string) => invoke<string>("worktree_merge", { projectId, path });
-export const removeWorktree = (projectId: string, path: string, discard: boolean) => invoke<string>("worktree_remove", { projectId, path, discard });
+export const removeWorktree = (projectId: string, path: string, discard: boolean) => invoke<RemoveReport>("worktree_remove", { projectId, path, discard });
 export const leftoverOverview = () => invoke<LeftoverOverview>("leftovers");
 export const stopLeftover = (key: string) => invoke<string>("leftover_stop", { key });
 export const ignoreLeftover = (key: string) => invoke<void>("leftover_ignore", { key });
@@ -162,16 +165,10 @@ export const saveWorkerOverride = (folder: string, roleId: string, over: RoleOve
 /** the person as a project sees them: their own setting with the project's changes laid over it */
 export const withOverride = (r: Role, o?: RoleOverride): Role => (o ? { ...r, ...(o.model !== undefined && { model: o.model }), ...(o.mode !== undefined && { mode: o.mode }), ...(o.effort !== undefined && { effort: o.effort }), ...(o.own_copy !== undefined && { own_copy: o.own_copy }), ...(o.persona !== undefined && { persona: o.persona }), ...(o.brief && { brief: o.brief }), ...(o.voice && { voice: o.voice }) } : r);
 export const resetRole = (id: string) => invoke<Role>("reset_role", { id });
-export type Step = { id: string; title: string; role: string; after: string[]; note: string };
-export type Workflow = { id: string; name: string; about: string; steps: Step[]; starter?: boolean };
-export const listWorkflows = (folder: string) => invoke<Workflow[]>("workflow_list", { folder });
-export const saveWorkflow = (folder: string, workflow: Workflow) => invoke<Workflow>("workflow_save", { folder, workflow });
-export const deleteWorkflow = (folder: string, id: string) => invoke<void>("workflow_delete", { folder, id });
 /** The text of the project's own office map, or null when it has none (the standard office is shown). */
 export const officeMapLoad = (folder: string) => invoke<string | null>("office_map_load", { folder });
 export const officeMapSave = (folder: string, map: string) => invoke<void>("office_map_save", { folder, map });
 export const officeMapReset = (folder: string) => invoke<void>("office_map_reset", { folder });
-export const startWorkflow = (folder: string, workflow: Workflow) => invoke<Ticket[]>("workflow_start", { folder, workflow });
 /** One reply from an office boy, `who` being "kibby" or "bako" (a cheap Haiku call with no tools). `history` is what was said before; the new `message` is not in it. */
 export const officeSay = (projectId: string, accountId: string, who: string, history: { who: string; text: string }[], message: string) => invoke<string>("office_say", { projectId, accountId, who, history, message });
 export const skillCatalog = (folder: string) => invoke<SkillInfo[]>("skill_catalog", { folder });
@@ -285,7 +282,7 @@ export async function pickFolder(title: string): Promise<string | null> {
 }
 /** The pins of a mockup written into a ticket draft by one cheap Haiku call (the prompt is built and cleaned in lib/mockdraft.ts). */
 export const mockupTicketDraft = (projectId: string, accountId: string, prompt: string) => invoke<string>("mockup_ticket_draft", { projectId, accountId, prompt });
-/** The runs of a workflow in a project, as the core keeps them (one plain file each); lib/workflowrun.ts reads and checks them. */
+/** The meetings of a project, as the core keeps them (one plain file each, under the old name "runs"); lib/meetingrun.ts reads and checks them. */
 export const runList = (folder: string) => invoke<unknown[]>("run_list", { folder });
 export const runSave = (folder: string, run: unknown) => invoke<void>("run_save", { folder, run });
 export const runDelete = (folder: string, id: string) => invoke<void>("run_delete", { folder, id });

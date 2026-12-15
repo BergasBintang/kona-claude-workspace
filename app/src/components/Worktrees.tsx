@@ -2,17 +2,18 @@
 // left the main branch, how far it went, how far the main branch moved on), then one card per copy with its state, who owns it
 // (a ticket, or nobody) and the safe actions: merge into the main branch, remove. Anything that changes files asks first.
 import { useCallback, useEffect, useState } from "react";
-import { mergeWorktree, removeWorktree, worktreeOverview, type Project, type WorktreeInfo } from "../lib/api";
+import { mergeWorktree, removeWorktree, worktreeOverview, type Project, type RemoveReport, type RemoveStep, type WorktreeInfo } from "../lib/api";
 import { Button, Glyph, type GlyphState } from "./ui";
 import { Confirm } from "./Confirm";
 import { Help } from "./Help";
+import { toastOk } from "../lib/toast";
 
 const CAP = 10;
 
 /** The picture: the main branch as a line, each copy leaving it where it started, with a dot per commit it is ahead. */
 function Graph({ list }: { list: WorktreeInfo[] }) {
   const main = list.find((w) => w.is_main);
-  const others = list.filter((w) => !w.is_main);
+  const others = list.filter((w) => !w.is_main && !w.leftover);
   if (!main) return null;
   const step = 26, x0 = 28, labelW = 250, rowH = 40;
   const L = Math.max(3, ...others.map((w) => Math.min(w.behind, CAP)));
@@ -48,11 +49,40 @@ function Graph({ list }: { list: WorktreeInfo[] }) {
 }
 
 function state(w: WorktreeInfo): { glyph: GlyphState; word: string; tone: string } {
+  if (w.leftover) return { glyph: "left", word: "Left behind by a removal", tone: "text-state-left" };
   if (w.missing) return { glyph: "left", word: "Folder is gone", tone: "text-state-left" };
   if (w.is_main) return { glyph: w.changed > 0 ? "waiting" : "done", word: w.changed > 0 ? "Has changes not committed" : "Clean", tone: w.changed > 0 ? "text-state-waiting" : "text-state-done" };
   if (w.conflicts.length) return { glyph: "left", word: "Would clash with the main branch", tone: "text-state-left" };
   if (w.ahead === 0) return { glyph: "idle", word: w.changed > 0 ? "Nothing committed yet" : "Nothing to merge", tone: "text-text-secondary" };
   return { glyph: "done", word: "Merges cleanly", tone: "text-state-done" };
+}
+
+const STEP_VIEW: Record<RemoveStep["state"], { glyph: GlyphState; word: string; tone: string }> = {
+  done: { glyph: "done", word: "Done", tone: "text-state-done" },
+  kept: { glyph: "done", word: "Kept", tone: "text-state-done" },
+  skipped: { glyph: "idle", word: "Not needed", tone: "text-text-tertiary" },
+  waiting: { glyph: "idle", word: "Waiting", tone: "text-text-tertiary" },
+  failed: { glyph: "left", word: "Stopped here", tone: "text-state-left" },
+};
+
+/** The steps of a removal, one line each: what was done, and for the step that stopped, what blocked it. */
+function Steps({ report }: { report: RemoveReport }) {
+  return (
+    <ol className="m-0 flex list-none flex-col gap-2 p-0">
+      {report.steps.map((st) => {
+        const v = STEP_VIEW[st.state];
+        return (
+          <li key={st.id} className="flex flex-col gap-0.5 border border-line-subtle bg-inset px-3.5 py-2.5">
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-[14px] leading-5 font-bold text-text">{st.label}</span>
+              <span className={`flex shrink-0 items-center gap-2 text-[13px] leading-5 font-bold ${v.tone}`}><Glyph state={v.glyph} size={16} />{v.word}</span>
+            </div>
+            {st.detail && <span className={`text-[13px] leading-5 break-words ${st.state === "failed" ? "text-state-left" : "text-text-secondary"}`}>{st.detail}</span>}
+          </li>
+        );
+      })}
+    </ol>
+  );
 }
 
 type Pending = { kind: "merge" | "remove"; w: WorktreeInfo };
@@ -64,19 +94,25 @@ export function Worktrees({ project, onChanged }: { project: Project; onChanged:
   const [discard, setDiscard] = useState(false);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [report, setReport] = useState<RemoveReport | null>(null);
 
   const load = useCallback(() => { worktreeOverview(project.id).then((l) => { setList(l); setError(null); }).catch((e) => { setList([]); setError(String(e)); }); }, [project.id]);
   useEffect(() => { setList(null); load(); const t = setInterval(load, 8000); return () => clearInterval(t); }, [load]);
-  useEffect(() => { if (!notice) return; const t = setTimeout(() => setNotice(null), 9000); return () => clearTimeout(t); }, [notice]);
 
-  const ask = (kind: Pending["kind"], w: WorktreeInfo) => { setPending({ kind, w }); setDiscard(false); setActionError(null); };
+  const ask = (kind: Pending["kind"], w: WorktreeInfo) => { setPending({ kind, w }); setDiscard(false); setActionError(null); setReport(null); };
+  const close = () => { setPending(null); setReport(null); };
   const run = async () => {
     if (!pending) return;
     setBusy(true); setActionError(null);
     try {
-      const msg = pending.kind === "merge" ? await mergeWorktree(project.id, pending.w.path) : await removeWorktree(project.id, pending.w.path, discard);
-      setNotice(msg); setPending(null); load(); onChanged();
+      if (pending.kind === "merge") {
+        toastOk(await mergeWorktree(project.id, pending.w.path)); setPending(null); load(); onChanged();
+      } else {
+        // a removal answers with its steps; one that stopped stays open on them, so the owner sees what blocked it and can try again
+        const r = await removeWorktree(project.id, pending.w.path, discard);
+        load(); onChanged();
+        if (r.ok) { toastOk(r.message); close(); } else setReport(r);
+      }
     } catch (e) { setActionError(String(e)); } finally { setBusy(false); }
   };
 
@@ -92,7 +128,6 @@ export function Worktrees({ project, onChanged }: { project: Project; onChanged:
 
         {error && <div className="flex items-start gap-2.5 text-[14px] leading-5 text-text-secondary"><Glyph state="idle" size={16} /> {error}</div>}
         {list === null && !error && <p className="m-0 text-text-tertiary">Asking Git…</p>}
-        {notice && <div role="status" className="flex items-start gap-2.5 border border-line-subtle bg-surface-2 px-4 py-3 text-[14px] leading-5"><Glyph state="done" size={16} /> {notice}</div>}
 
         {list && list.length > 0 && <Graph list={list} />}
         {list && list.length > 0 && others.length === 0 && !error && <p className="m-0 text-text-tertiary">Only the main folder so far. Start a session from a Frontend or Backend ticket and its own copy appears here.</p>}
@@ -116,14 +151,14 @@ export function Worktrees({ project, onChanged }: { project: Project; onChanged:
                 </div>
                 <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-[13px] leading-5 text-text-secondary">
                   {!x.is_main && <span>{x.ahead} {x.ahead === 1 ? "commit" : "commits"} ahead · {x.behind} behind</span>}
-                  <span>{x.changed} {x.changed === 1 ? "file" : "files"} changed, not committed</span>
+                  <span>{x.leftover ? `${x.changed} ${x.changed === 1 ? "file" : "files"} Git no longer tracks` : `${x.changed} ${x.changed === 1 ? "file" : "files"} changed, not committed`}</span>
                   {x.last_subject && <span className="truncate">Last commit: “{x.last_subject}” {x.last_when}</span>}
                 </div>
                 {x.conflicts.length > 0 && <p className="m-0 text-[13px] leading-5 text-state-left">Both sides changed: <span className="font-mono">{x.conflicts.slice(0, 6).join(", ")}{x.conflicts.length > 6 ? ` and ${x.conflicts.length - 6} more` : ""}</span>. Merge them by hand in the copy first.</p>}
                 {!x.is_main && (
                   <div className="flex justify-end gap-2.5">
-                    <Button variant="ghost" small onClick={() => ask("remove", x)}>{x.missing ? "Forget it" : "Remove copy"}</Button>
-                    <Button variant="quiet" small disabled={x.ahead === 0 || x.conflicts.length > 0 || x.missing} onClick={() => ask("merge", x)}>Merge into {list?.find((m) => m.is_main)?.branch || "main"}</Button>
+                    <Button variant="ghost" small onClick={() => ask("remove", x)}>{x.leftover ? "Remove leftover" : x.missing ? "Forget it" : "Remove copy"}</Button>
+                    <Button variant="quiet" small disabled={x.ahead === 0 || x.conflicts.length > 0 || x.missing || x.leftover} onClick={() => ask("merge", x)}>Merge into {list?.find((m) => m.is_main)?.branch || "main"}</Button>
                   </div>
                 )}
               </section>
@@ -133,26 +168,35 @@ export function Worktrees({ project, onChanged }: { project: Project; onChanged:
       </div>
 
       {pending && w && pending.kind === "merge" && (
-        <Confirm title={`Merge ${w.branch} into ${list?.find((m) => m.is_main)?.branch}?`} confirmLabel="Merge" busy={busy} error={actionError} onConfirm={run} onCancel={() => setPending(null)}>
+        <Confirm title={`Merge ${w.branch} into ${list?.find((m) => m.is_main)?.branch}?`} confirmLabel="Merge" busy={busy} error={actionError} onConfirm={run} onCancel={close}>
           <p className="m-0">This adds {w.ahead} {w.ahead === 1 ? "commit" : "commits"} to your main folder as one merge commit. Git checked that nothing clashes.</p>
           {w.changed > 0 && <p className="m-0 font-bold text-state-waiting">{w.changed} {w.changed === 1 ? "file" : "files"} in that copy {w.changed === 1 ? "is" : "are"} changed but not committed. Those changes are not part of the merge.</p>}
           <p className="m-0">Your main folder must have no uncommitted changes to tracked files. If Git stops half way, the merge is undone.</p>
         </Confirm>
       )}
       {pending && w && pending.kind === "remove" && (
-        <Confirm title={w.missing ? "Forget this copy?" : "Remove this copy?"} confirmLabel={discard ? "Remove and throw away" : "Remove copy"} danger={discard} busy={busy} disabled={w.changed > 0 && !discard} error={actionError} onConfirm={run} onCancel={() => setPending(null)}>
-          <p className="m-0">{w.missing ? "Its folder is already gone. Git will forget it." : <>This deletes the folder <span className="font-mono text-[13px]">{w.path}</span> from the disk.</>}</p>
-          {!w.missing && (w.ahead === 0
+        <Confirm title={report ? (report.cleared ? "Removed, but one step is left" : "The removal stopped") : w.leftover ? "Remove this leftover folder?" : w.missing ? "Forget this copy?" : "Remove this copy?"}
+          confirmLabel={report ? "Try again" : discard ? "Remove and throw away" : w.leftover ? "Remove folder" : "Remove copy"} cancelLabel={report ? "Close" : "Cancel"} noConfirm={!!report?.cleared} danger={discard && !report}
+          busy={busy} disabled={!report && w.changed > 0 && !discard} error={actionError} onConfirm={run} onCancel={close}>
+          {report ? (
+            <>
+              <Steps report={report} />
+              {report.hint && <p className="m-0 text-text">{report.hint}</p>}
+            </>
+          ) : (<>
+          <p className="m-0">{w.leftover ? <>Git no longer knows this folder. A removal stopped half way and left <span className="font-mono text-[13px]">{w.path}</span> behind. It is deleted from the disk.</> : w.missing ? "Its folder is already gone. Git will forget it." : <>This deletes the folder <span className="font-mono text-[13px]">{w.path}</span> from the disk.</>}</p>
+          {!w.missing && w.branch && (w.ahead === 0
             ? <p className="m-0">Its branch has nothing the main branch lacks, so the branch is deleted too.</p>
             : <p className="m-0">Its branch has {w.ahead} {w.ahead === 1 ? "commit" : "commits"} that are not merged. The branch is kept unless you choose to throw it away.</p>)}
           {(w.changed > 0 || (w.ahead > 0 && !w.missing)) && (
             <label className="flex cursor-pointer items-start gap-3 border border-line-subtle bg-inset px-3.5 py-3">
               <input type="checkbox" checked={discard} onChange={(e) => setDiscard(e.target.checked)} className="mt-1 h-4 w-4 accent-[var(--color-state-left)]" />
-              <span className="text-[14px] leading-5 text-text">Also throw away {[w.changed > 0 ? `${w.changed} ${w.changed === 1 ? "changed file" : "changed files"}` : "", w.ahead > 0 ? `the branch and its ${w.ahead} unmerged ${w.ahead === 1 ? "commit" : "commits"}` : ""].filter(Boolean).join(" and ")}. This cannot be undone.</span>
+              <span className="text-[14px] leading-5 text-text">Also throw away {[w.changed > 0 ? `${w.changed} ${w.leftover ? (w.changed === 1 ? "file Git no longer tracks" : "files Git no longer tracks") : (w.changed === 1 ? "changed file" : "changed files")}` : "", w.ahead > 0 ? `the branch and its ${w.ahead} unmerged ${w.ahead === 1 ? "commit" : "commits"}` : ""].filter(Boolean).join(" and ")}. This cannot be undone.</span>
             </label>
           )}
           {w.running > 0 && <p className="m-0 font-bold text-state-waiting">{w.running} {w.running === 1 ? "program started" : "programs started"} by this ticket's sessions {w.running === 1 ? "is" : "are"} still running. See Leftovers.</p>}
-          {w.changed > 0 && !discard && <p className="m-0 text-state-waiting">{w.changed} {w.changed === 1 ? "file is" : "files are"} changed and not committed, so nothing is removed unless you tick the box.</p>}
+          {w.changed > 0 && !discard && <p className="m-0 text-state-waiting">{w.changed} {w.changed === 1 ? "file is" : "files are"} {w.leftover ? "in this folder and Git no longer tracks " + (w.changed === 1 ? "it" : "them") : "changed and not committed"}, so nothing is removed unless you tick the box.</p>}
+          </>)}
         </Confirm>
       )}
     </main>

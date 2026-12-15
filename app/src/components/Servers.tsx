@@ -12,6 +12,7 @@ import { Button, Glyph, RoleMark } from "./ui";
 import { Confirm } from "./Confirm";
 import { MultiSelect, Select } from "./pick";
 import { useDismiss } from "./pick/parts";
+import { useKeepInView } from "./useKeepInView";
 import { Help } from "./Help";
 import { cleanPort, configEntry, gitAddress, serverEntry } from "../lib/sshconfig";
 import { useErrorToast } from "../lib/toast";
@@ -62,11 +63,12 @@ function CopyMenu({ label, items, done, onPick }: { label: string; items: { valu
   const wrap = useRef<HTMLDivElement>(null);
   const close = useCallback(() => setOpen(false), []);
   useDismiss(open, wrap, close);
+  const menu = useKeepInView(open, { flip: true });
   return (
     <div ref={wrap} className="relative" onKeyDown={(e) => { if (e.key === "Escape" && open) { e.stopPropagation(); close(); } }}>
       <Button variant="quiet" aria-haspopup="menu" aria-expanded={open} aria-label={`Copy from ${label}`} onClick={() => setOpen((o) => !o)}>{done ? "Copied" : "Copy…"}</Button>
       {open && (
-        <div role="menu" aria-label={`Copy from ${label}`} className="absolute right-0 bottom-full z-20 mb-2 flex min-w-56 flex-col border-2 border-line-strong bg-surface-2 p-1.5 px-shadow">
+        <div ref={menu} role="menu" aria-label={`Copy from ${label}`} className="absolute right-0 bottom-full z-20 mb-2 flex min-w-56 flex-col border-2 border-line-strong bg-surface-2 p-1.5 px-shadow">
           {items.map((i) => <button key={i.value} type="button" role="menuitem" onClick={() => { onPick(i.value); close(); }} className="h-10 cursor-pointer px-3 text-left text-[14px] font-bold whitespace-nowrap text-text hover:bg-surface-3">{i.label}</button>)}
         </div>
       )}

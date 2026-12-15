@@ -26,8 +26,8 @@ import { Kit } from "./components/Kit";
 import { Costs } from "./components/Costs";
 import { Board } from "./components/Board";
 import { Meeting } from "./components/Meeting";
-import { useWorkflowRuns } from "./lib/useruns";
-import { seatedOf } from "./lib/workflowrun";
+import { useMeetings } from "./lib/usemeeting";
+import { seatedOf } from "./lib/meetingrun";
 import cats from "./office/cats.json";
 import { Worktrees } from "./components/Worktrees";
 import { Leftovers } from "./components/Leftovers";
@@ -515,9 +515,9 @@ export default function App() {
     } catch (e) { setNotice(`Could not save the answer: ${String(e)}`); }
   };
 
-  // The workflows that run by themselves (decision 78): the person of each step works in turn, in a fresh session of their own, and hands their written result to the next. No ticket is made.
-  // The people of a run that is going sit at the meeting table of the office.
-  const startRunStep = async (role: Role, prompt: string): Promise<string> => {
+  // The meetings (decision 78): every turn of a person is a short session of their own, in plan mode (they look and report, nobody changes a file). The people of a meeting that is going sit at the meeting table of the office.
+  // Development builds only: `kona.meeting.model` in localStorage sets the model of every turn, so a real-window test can run on the cheapest one.
+  const startMeetingTurn = async (role: Role, prompt: string): Promise<string> => {
     if (!project) throw new Error("Open a project first.");
     const busy = busyMessage(role.id);
     if (busy) throw new Error(busy);
@@ -526,18 +526,19 @@ export default function App() {
     const status = await accountStatus(accountId);
     if (!status.logged_in) throw new Error("That account is not signed in. Sign in from the welcome page, under Settings.");
     const brainDigest = await buildDigest(project.id, { roleId: role.id, roleName: role.name });
-    const id = await invoke<string>("start_session", { folder: project.folder, roleId: role.id, accountId, useVoice: false, ticketId: null, brainDigest, model: role.model, mode: role.mode, resume: null });
+    let model = role.model;
+    if (import.meta.env.DEV) { try { model = localStorage.getItem("kona.meeting.model") || model; } catch { /* no storage */ } }
+    const id = await invoke<string>("start_session", { folder: project.folder, roleId: role.id, accountId, useVoice: false, ticketId: null, brainDigest, model, mode: "plan", resume: null });
     setLastAccount(accountId); remember("kona.account", accountId);
     dispatch({ type: "user-sent", sessionId: id, text: prompt, images: [] });
     await invoke("send_message", { sessionId: id, text: prompt, images: [] });
     return id;
   };
-  const runner = useWorkflowRuns({
-    project, roles, sessions: state.sessions, startStep: startRunStep, notify: setNotice, busy: busyMessage,
+  const meeting = useMeetings({
+    project, roles, sessions: state.sessions, startTurn: startMeetingTurn, notify: setNotice, busy: busyMessage,
     stopSession: (id) => invoke<void>("stop_session", { sessionId: id }),
-    sendTo: async (id, text) => { dispatch({ type: "user-sent", sessionId: id, text, images: [] }); await invoke("send_message", { sessionId: id, text, images: [] }); },
   });
-  const seated = useMemo(() => seatedOf(runner.runs.find((r) => r.status === "running"), SEAT_OF), [runner.runs]);
+  const seated = useMemo(() => seatedOf(meeting.meetings[0], SEAT_OF), [meeting.meetings]);
 
   if (import.meta.env.DEV && window.location.hash === "#kit") return <Kit />; // the base pickers on show, development only
 
@@ -580,7 +581,7 @@ export default function App() {
       case "leftovers": return <Leftovers state={state} roles={roles} overview={loHere} folder={project?.folder}onRefresh={() => { void leftoverOverview().then(setLo); }} />;
       case "worktrees": return <Worktrees project={project} onChanged={() => {}} />;
       case "board": return <Board project={project} roles={roles} state={state} view={boardView} onFail={failNotice} onStart={startTicket} onOpenSession={(id) => openPerson(state.sessions[id]?.roleId ?? "secretary")} />;
-      case "workflows": return <Meeting project={project} roles={roles} runs={runner.runs} sessions={state.sessions} dispatch={dispatch} onRun={async (w) => { await runner.startRun(w); }} onStop={(id) => void runner.stop(id)} onRetry={runner.retry} onRemove={(id) => void runner.remove(id)} onSay={runner.say} />;
+      case "workflows": return <Meeting project={project} roles={roles} meetings={meeting.meetings} sessions={state.sessions} dispatch={dispatch} notify={setNotice} onAsk={async (q) => { await meeting.ask(q); }} onAnswerAsk={meeting.answerAsk} onSetSeats={meeting.setSeats} onStart={meeting.start} onMore={meeting.more} onFinish={meeting.finish} onRetry={meeting.retry} onSay={meeting.say} onRemove={(id) => void meeting.remove(id)} onMakeChain={meeting.makeChain} onDecline={meeting.declineChain} />;
       case "costs": return <Costs project={project} roles={roles} accounts={accounts} />;
       default: return null;
     }

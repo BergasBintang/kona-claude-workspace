@@ -2,6 +2,17 @@
 
 Newest first. How versions are named: `docs/VERSIONING.md`.
 
+## 0.60.0, 2026-12-15
+
+A removal that stops half way can be finished, popups stay inside the window, you can select text in the chat and reply to each part, and the Meeting is a real meeting led by the secretary.
+
+- **Removing a worktree shows its steps.** Remove copy now goes step by step (look for unsaved work, delete the folder, tell Git, delete the branch). When Windows refuses (a program is using the folder), the dialog stays open, says which step stopped and which file blocked it, and Try again runs only what is left. Kona now also deletes what Git leaves behind (long paths, read-only files). A folder that Git has forgotten shows as "Left behind by a removal" with Remove leftover; one that holds real files asks before it throws them away. The branch step says whether the branch was really deleted (it used to say so even when it was not). The result of a merge or a removal comes as a toast at the bottom right.
+- **Popups stay inside the window.** The Copy menu, the Journey Checks menu, the terminal's More buttons list, the Office editor hint, the update card, chart tips, mockup notes and the small hover hints no longer run past the edge of a narrow or snapped window.
+- **Select and reply.** Select text in the chat (the person's or yours, one word to several paragraphs): a Reply to this button appears just below the selection (above it when there is no room, hidden when it scrolls out of view; Esc clears it). It adds a quote card above the message box with its own answer line; nothing is sent until Send. Several selections are several cards (up to 10, the same text twice is one card). The worker gets the quotes as "> " lines each followed by your answer, and the chat shows them as cards.
+- **The Meeting is a meeting.** You write a question; Kupa, the secretary, in the chair, says who she would call and why (up to 5); you press Start. The people talk in rounds in one chat (round 1 findings, then answering each other); they only look and report, nobody changes a file. 3 rounds, then one more round each time you ask, 5 at the most. Kupa writes the minutes, and the result is "nothing to do" or a chain of tickets that **Make the chain** creates in order and links; nothing is made before the button. You can write in the chat (a name at the start calls that person next) and End the meeting at any time. **The Workflows screen is gone**; none of the projects on this PC held a saved workflow.
+- **Proof.** 470 JS tests and 199 Rust tests passed. In the dev window with throwaway projects: the removal blocked by a program in the folder and finished by Try again; the Copy menu at 5 widths; a real mouse selection, Reply, two cards, Send and the worker receiving two quotes; two real meetings on Haiku (a 5-ticket chain made in step order; "one more round" asked four times and the stop at round 5; calling a person by name; End the meeting still writing the minutes).
+- **Not checked.** The installed program (the dev window was used), a meeting on a stronger model or run by hand, a removal on one of your own projects, and the cost of a long meeting before pressing Start (no estimate is shown; the cost shows while it runs).
+
 ## 0.59.0, 2026-12-12
 
 A second click on Update no longer breaks it, Kona draws its own hover hints and its own Close question, the MCP, server and repo lists are A to Z, and the MCP list can update everything at once.

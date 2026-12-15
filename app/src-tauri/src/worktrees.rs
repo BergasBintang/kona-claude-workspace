@@ -152,6 +152,47 @@ pub struct Info {
     pub conflicts: Vec<String>,
     pub last_subject: String,
     pub last_when: String,
+    /// a folder under `.kona/worktrees` that Git no longer knows (a removal that stopped half way); `changed` then counts the files in it
+    pub leftover: bool,
+}
+
+const DEPS: [&str; 6] = ["node_modules", ".astro", ".next", "dist", "target", ".git"];
+
+/// Files in a leftover folder that are not just rebuildable folders (`node_modules` and the like). Stops counting at 5000.
+fn real_files(dir: &Path) -> u32 {
+    fn walk(d: &Path, n: &mut u32) {
+        let Ok(rd) = std::fs::read_dir(d) else { return };
+        for e in rd.flatten() {
+            if *n >= 5000 { return; }
+            let Ok(ft) = e.file_type() else { continue };
+            if ft.is_symlink() { continue; }
+            if ft.is_dir() {
+                if !DEPS.iter().any(|x| e.file_name().to_string_lossy().eq_ignore_ascii_case(x)) { walk(&e.path(), n); }
+            } else { *n += 1; }
+        }
+    }
+    let mut n = 0;
+    walk(dir, &mut n);
+    n
+}
+
+/// Folders in `.kona/worktrees` that `git worktree list` does not show: what is left when a removal stopped half way.
+/// The branch is guessed from the folder name (`T-0012` is `feat/T-0012-...`).
+pub fn orphans(project: &Path, listed: &[Entry]) -> Vec<Entry> {
+    let Ok(rd) = std::fs::read_dir(project.join(".kona").join("worktrees")) else { return vec![] };
+    let known: Vec<String> = listed.iter().map(|e| norm(&e.path)).collect();
+    let mut out: Vec<Entry> = vec![];
+    for e in rd.flatten() {
+        if !e.file_type().map(|t| t.is_dir()).unwrap_or(false) { continue; }
+        let path = e.path().to_string_lossy().to_string();
+        if known.contains(&norm(&path)) { continue; }
+        let id = e.file_name().to_string_lossy().to_string();
+        let branch = git(project, &["branch", "--format=%(refname:short)", "--list", &format!("feat/{id}"), &format!("feat/{id}-*")]).ok()
+            .and_then(|t| t.lines().next().map(|l| l.trim().to_string())).unwrap_or_default();
+        out.push(Entry { path, branch, head: String::new(), is_main: false });
+    }
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    out
 }
 
 fn counts(project: &Path, base: &str, branch: &str) -> (u32, u32) {
@@ -172,12 +213,16 @@ pub fn conflicts_of(project: &Path, base: &str, branch: &str) -> Vec<String> {
 }
 
 pub fn overview(project: &Path) -> Result<Vec<Info>, String> {
-    let entries = list(project)?;
+    let mut entries = list(project)?;
     let base = entries.first().map(|e| e.branch.clone()).unwrap_or_default();
+    let left: Vec<String> = orphans(project, &entries).into_iter().map(|e| { let p = norm(&e.path); entries.push(e); p }).collect();
     Ok(entries.into_iter().map(|e| {
-        let missing = !Path::new(&e.path).exists();
-        let mut i = Info { path: e.path.clone(), branch: e.branch.clone(), head: e.head.clone(), is_main: e.is_main, missing, ahead: 0, behind: 0, changed: 0, conflicts: vec![], last_subject: String::new(), last_when: String::new() };
-        if !missing {
+        let leftover = left.contains(&norm(&e.path));
+        let missing = !leftover && !Path::new(&e.path).exists();
+        let mut i = Info { path: e.path.clone(), branch: e.branch.clone(), head: e.head.clone(), is_main: e.is_main, missing, ahead: 0, behind: 0, changed: 0, conflicts: vec![], last_subject: String::new(), last_when: String::new(), leftover };
+        if leftover {
+            i.changed = real_files(Path::new(&e.path));
+        } else if !missing {
             if let Ok(t) = git(Path::new(&e.path), &["status", "--porcelain", "--untracked-files=normal"]) {
                 i.changed = t.lines().filter(|l| !l.trim().is_empty()).count() as u32;
             }
@@ -190,25 +235,31 @@ pub fn overview(project: &Path) -> Result<Vec<Info>, String> {
             let (a, b) = counts(project, &base, &e.branch);
             i.ahead = a;
             i.behind = b;
-            if a > 0 { i.conflicts = conflicts_of(project, &base, &e.branch); }
+            if a > 0 && !leftover { i.conflicts = conflicts_of(project, &base, &e.branch); }
         }
         i
     }).collect())
 }
 
-fn find(project: &Path, path: &str) -> Result<(Entry, String), String> {
+/// The copy at `path`, the main folder's branch, and whether it is a leftover folder Git has already forgotten.
+fn find(project: &Path, path: &str) -> Result<(Entry, String, bool), String> {
     let entries = list(project)?;
     let base = entries.first().map(|e| e.branch.clone()).unwrap_or_default();
     let want = norm(path);
-    let e = entries.into_iter().find(|e| norm(&e.path) == want).ok_or("That folder is not one of this project's worktrees")?;
-    if e.is_main { return Err("That is the main folder, not a copy".into()); }
-    Ok((e, base))
+    let lost = orphans(project, &entries);
+    if let Some(e) = entries.into_iter().find(|e| norm(&e.path) == want) {
+        if e.is_main { return Err("That is the main folder, not a copy".into()); }
+        return Ok((e, base, false));
+    }
+    let e = lost.into_iter().find(|e| norm(&e.path) == want).ok_or("That folder is not one of this project's worktrees")?;
+    Ok((e, base, true))
 }
 
 /// Merge a copy's branch into the main folder's branch with a merge commit. Refuses unless the main folder has no uncommitted changes
 /// to tracked files and the merge would be clean; if Git fails half way, the merge is undone.
 pub fn merge(project: &Path, path: &str, label: &str) -> Result<String, String> {
-    let (e, base) = find(project, path)?;
+    let (e, base, leftover) = find(project, path)?;
+    if leftover { return Err("That is a leftover folder Git no longer knows, not a working copy. Remove it instead".into()); }
     if e.branch.is_empty() { return Err("That copy is not on a branch".into()); }
     if base.is_empty() { return Err("The main folder is not on a branch".into()); }
     let dirty = git(project, &["status", "--porcelain", "--untracked-files=no"])?;
@@ -226,29 +277,282 @@ pub fn merge(project: &Path, path: &str, label: &str) -> Result<String, String> 
 
 /// Remove a copy's folder. Without `discard` it refuses while files are changed and not committed, and keeps a branch that has
 /// commits the main folder lacks. With `discard` it throws the changes and the unmerged branch away.
-pub fn remove(project: &Path, path: &str, discard: bool) -> Result<String, String> {
-    let (e, base) = find(project, path)?;
-    let exists = Path::new(&e.path).exists();
-    let changed = if exists { git(Path::new(&e.path), &["status", "--porcelain", "--untracked-files=normal"]).map(|t| t.lines().filter(|l| !l.trim().is_empty()).count()).unwrap_or(0) } else { 0 };
-    if changed > 0 && !discard {
-        return Err(format!("{changed} {} changed and not committed in that copy. Commit them, or choose to discard them.", if changed == 1 { "file is" } else { "files are" }));
+///
+/// It works in four steps and reports each one, so the screen can show which step stopped and why. A step that stops (a locked
+/// folder on Windows, say) leaves the later ones waiting; running it again picks up where it stopped, also when Git has already
+/// forgotten the copy and only the leftover folder is there.
+#[derive(Serialize, Clone)]
+pub struct Step {
+    pub id: String,
+    pub label: String,
+    /// waiting, done, kept (done on purpose, nothing deleted), skipped (nothing to do) or failed
+    pub state: String,
+    pub detail: String,
+}
+
+#[derive(Serialize)]
+pub struct Report {
+    pub ok: bool,
+    pub message: String,
+    /// what the owner can do about the step that failed
+    pub hint: String,
+    pub steps: Vec<Step>,
+    /// the folder is gone and Git has forgotten the copy (the ticket may start a new one)
+    pub cleared: bool,
+}
+
+fn plural(n: u32, one: &str, many: &str) -> String { format!("{n} {}", if n == 1 { one } else { many }) }
+
+/// What Windows meant, in words.
+fn why(e: &std::io::Error) -> String {
+    match e.raw_os_error() {
+        Some(32) => "another program is using it".into(),
+        Some(5) => "Windows refused access (a program may be using it)".into(),
+        Some(145) => "the folder is not empty".into(),
+        _ => e.to_string(),
     }
+}
+
+fn unlock(p: &Path) {
+    if let Ok(m) = std::fs::metadata(p) {
+        let mut perm = m.permissions();
+        if perm.readonly() {
+            #[allow(clippy::permissions_set_readonly_false)]
+            perm.set_readonly(false);
+            let _ = std::fs::set_permissions(p, perm);
+        }
+    }
+}
+
+/// Delete everything inside `dir` that can be deleted and list what could not, with the reason.
+fn sweep(dir: &Path, blocked: &mut Vec<(PathBuf, String)>) {
+    let rd = match std::fs::read_dir(dir) { Ok(r) => r, Err(e) => { blocked.push((dir.to_path_buf(), why(&e))); return; } };
+    for ent in rd.flatten() {
+        let p = ent.path();
+        let Ok(ft) = ent.file_type() else { continue };
+        if ft.is_dir() && !ft.is_symlink() {
+            sweep(&p, blocked);
+            if let Err(e) = std::fs::remove_dir(&p) { if p.exists() { blocked.push((p, why(&e))); } }
+        } else {
+            // a file, or a link (a junction or a folder link is taken off, never followed)
+            let r = std::fs::remove_file(&p)
+                .or_else(|_| { unlock(&p); std::fs::remove_file(&p) })
+                .or_else(|e| if ft.is_symlink() { std::fs::remove_dir(&p) } else { Err(e) });
+            if let Err(e) = r { if p.exists() { blocked.push((p, why(&e))); } }
+        }
+    }
+}
+
+/// Delete a folder the way Git cannot on Windows: long paths, read-only files, and a program that lets go a moment later.
+/// Tries three times. Returns what is still there, with the reasons (empty when the folder is gone).
+pub fn force_delete(dir: &Path) -> Vec<(PathBuf, String)> {
+    let mut blocked = vec![];
+    for attempt in 0..3 {
+        blocked.clear();
+        sweep(dir, &mut blocked);
+        if blocked.is_empty() { if let Err(e) = std::fs::remove_dir(dir) { if dir.exists() { blocked.push((dir.to_path_buf(), why(&e))); } } }
+        if !dir.exists() { return vec![]; }
+        if attempt < 2 { std::thread::sleep(std::time::Duration::from_millis(400)); }
+    }
+    blocked
+}
+
+fn set(steps: &mut [Step], id: &str, state: &str, detail: impl Into<String>) {
+    if let Some(s) = steps.iter_mut().find(|s| s.id == id) { s.state = state.into(); s.detail = detail.into(); }
+}
+
+fn blocked_text(dir: &Path, blocked: &[(PathBuf, String)]) -> String {
+    let rel = |p: &Path| p.strip_prefix(dir).map(|r| r.to_string_lossy().to_string()).unwrap_or_else(|_| p.to_string_lossy().to_string());
+    // a parent folder that "is not empty" is only the result of the real blocker below it, so it is left out when there is one
+    let real: Vec<&(PathBuf, String)> = blocked.iter().filter(|(_, w)| !w.contains("not empty")).collect();
+    let shown: Vec<&(PathBuf, String)> = if real.is_empty() { blocked.iter().collect() } else { real };
+    let mut t = shown.iter().take(3).map(|(p, w)| format!("{}: {}", rel(p), w)).collect::<Vec<_>>().join("; ");
+    if shown.len() > 3 { t.push_str(&format!("; and {} more", shown.len() - 3)); }
+    t
+}
+
+fn fail(mut steps: Vec<Step>, id: &str, detail: String, hint: &str) -> Result<Report, String> {
+    set(&mut steps, id, "failed", detail.clone());
+    let label = steps.iter().find(|s| s.id == id).map(|s| s.label.clone()).unwrap_or_default();
+    Ok(Report { ok: false, message: format!("Stopped at “{label}”. {detail}"), hint: hint.to_string(), steps, cleared: false })
+}
+
+pub fn remove(project: &Path, path: &str, discard: bool) -> Result<Report, String> {
+    let (e, base, leftover) = find(project, path)?;
+    let dir = PathBuf::from(&e.path);
+    let mut steps: Vec<Step> = [("check", "Look for work that is not saved"), ("folder", "Delete the folder"), ("forget", "Tell Git the copy is gone"), ("branch", "Delete the branch")]
+        .iter().map(|(id, label)| Step { id: id.to_string(), label: label.to_string(), state: "waiting".into(), detail: String::new() }).collect();
+
+    // 1. work that would be lost
+    let exists = dir.exists();
+    let changed = if leftover { real_files(&dir) } else if exists { git(&dir, &["status", "--porcelain", "--untracked-files=normal"]).map(|t| t.lines().filter(|l| !l.trim().is_empty()).count() as u32).unwrap_or(0) } else { 0 };
     let (ahead, _) = if !e.branch.is_empty() && !base.is_empty() { counts(project, &base, &e.branch) } else { (0, 0) };
-    if exists {
-        let mut args = vec!["worktree", "remove"];
-        if discard { args.push("--force"); }
-        args.push(&e.path);
-        git(project, &args)?;
+    if changed > 0 && !discard {
+        let d = if leftover { format!("{} in this leftover folder that Git no longer tracks.", plural(changed, "file is", "files are")) } else { format!("{} changed and not committed in that copy.", plural(changed, "file is", "files are")) };
+        return fail(steps, "check", d, "Save what you need from the folder, or tick the box to throw it away, then try again.");
     }
-    let _ = git(project, &["worktree", "prune"]);
-    if e.branch.is_empty() { return Ok("Removed the copy.".into()); }
-    if ahead == 0 {
-        let _ = git(project, &["branch", "-d", &e.branch]);
-        Ok(format!("Removed the copy and its branch {} (it was merged).", e.branch))
-    } else if discard {
-        let _ = git(project, &["branch", "-D", &e.branch]);
-        Ok(format!("Removed the copy and threw away its branch {} with {} unmerged {}.", e.branch, ahead, if ahead == 1 { "commit" } else { "commits" }))
+    set(&mut steps, "check", "done", if changed > 0 { format!("{} will be thrown away.", plural(changed, "file", "files")) } else { "Nothing unsaved.".into() });
+
+    // 2. the folder: Git first, then Kona itself for what Git leaves behind
+    if !exists {
+        set(&mut steps, "folder", "skipped", "The folder was already gone.");
     } else {
-        Ok(format!("Removed the copy. The branch {} is kept because it has {} {} that are not merged.", e.branch, ahead, if ahead == 1 { "commit" } else { "commits" }))
+        let mut note = String::from("Git deleted it.");
+        if !leftover {
+            let mut args = vec!["worktree", "remove"];
+            if discard { args.push("--force"); }
+            args.push(&e.path);
+            if let Err(g) = git(project, &args) {
+                let first = g.lines().next().unwrap_or("").to_string();
+                if g.contains("locked working tree") { return fail(steps, "folder", first, "The copy is locked in Git. Run “git worktree unlock” on it, then try again."); }
+                if g.contains("use --force") && !discard { return fail(steps, "folder", first, "Git wants the changes dealt with first. Tick the box to throw them away, then try again."); }
+                note = format!("Git could not delete all of it ({first}), so Kona deleted the rest itself.");
+            }
+        } else {
+            note = "Kona deleted the leftover folder.".into();
+        }
+        if dir.exists() {
+            let blocked = force_delete(&dir);
+            if !blocked.is_empty() {
+                let d = format!("Still there: {}", blocked_text(&dir, &blocked));
+                return fail(steps, "folder", d, "Close any terminal, editor or dev server that is using this folder (Leftovers lists programs Kona started), then press Try again. Only the steps not done yet run again.");
+            }
+        }
+        set(&mut steps, "folder", "done", note);
+    }
+
+    // 3. Git's own list
+    let _ = git(project, &["worktree", "prune"]);
+    let listed = list(project).map(|l| l.iter().any(|x| norm(&x.path) == norm(&e.path))).unwrap_or(false);
+    if listed { return fail(steps, "forget", "Git still lists the copy.".into(), "Press Try again. If it stays, run “git worktree prune” in the project folder."); }
+    set(&mut steps, "forget", "done", if leftover { "Git had already forgotten it." } else { "Git no longer lists it." });
+
+    // 4. the branch
+    let mut message = if leftover { "Removed the leftover folder.".to_string() } else { "Removed the copy.".to_string() };
+    let branch_exists = !e.branch.is_empty() && git(project, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{}", e.branch)]).is_ok();
+    if e.branch.is_empty() {
+        set(&mut steps, "branch", "skipped", "The copy was not on a branch.");
+    } else if !branch_exists {
+        set(&mut steps, "branch", "skipped", format!("The branch {} is already gone.", e.branch));
+    } else if ahead == 0 || discard {
+        let flag = if ahead == 0 { "-d" } else { "-D" };
+        match git(project, &["branch", flag, &e.branch]) {
+            Ok(_) => {
+                if ahead == 0 {
+                    set(&mut steps, "branch", "done", format!("Deleted {} (it was merged).", e.branch));
+                    message = format!("Removed the copy and its branch {} (it was merged).", e.branch);
+                } else {
+                    set(&mut steps, "branch", "done", format!("Threw away {} with {} unmerged.", e.branch, plural(ahead, "commit", "commits")));
+                    message = format!("Removed the copy and threw away its branch {} with {} unmerged.", e.branch, plural(ahead, "commit", "commits"));
+                }
+            }
+            Err(g) => {
+                let d = g.lines().next().unwrap_or("").to_string();
+                let rep = fail(steps, "branch", format!("The folder is gone, but the branch {} is still there: {d}", e.branch), "Delete the branch by hand in your Git tool.")?;
+                return Ok(Report { cleared: true, ..rep });
+            }
+        }
+    } else {
+        set(&mut steps, "branch", "kept", format!("Kept {} because it has {} that are not merged.", e.branch, plural(ahead, "commit", "commits")));
+        message = format!("Removed the copy. The branch {} is kept because it has {} that are not merged.", e.branch, plural(ahead, "commit", "commits"));
+    }
+    Ok(Report { ok: true, message, hint: String::new(), steps, cleared: true })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn temp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("kona-worktrees-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+    fn put(base: &Path, rel: &str, text: &str) { let f = base.join(rel); fs::create_dir_all(f.parent().unwrap()).unwrap(); fs::write(f, text).unwrap(); }
+    fn g(dir: &Path, args: &[&str]) -> String {
+        let o = Command::new("git").args(args).current_dir(dir).env("GIT_AUTHOR_NAME", "t").env("GIT_AUTHOR_EMAIL", "t@t").env("GIT_COMMITTER_NAME", "t").env("GIT_COMMITTER_EMAIL", "t@t").output().unwrap();
+        assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8_lossy(&o.stdout).trim().to_string()
+    }
+    fn repo(name: &str) -> PathBuf {
+        let p = temp(name);
+        g(&p, &["init", "-q", "-b", "main"]);
+        put(&p, "a.txt", "a");
+        put(&p, ".gitignore", ".kona/\nnode_modules/\n");
+        g(&p, &["add", "."]);
+        g(&p, &["commit", "-q", "-m", "first"]);
+        p
+    }
+    fn state<'a>(r: &'a Report, id: &str) -> &'a str { &r.steps.iter().find(|s| s.id == id).unwrap().state }
+
+    #[test]
+    fn a_merged_copy_is_removed_step_by_step_with_its_branch() {
+        let p = repo("normal");
+        let c = ensure(&p, "T-0001", "Login page").unwrap();
+        put(&c.path, "node_modules/x/y.js", "y"); // ignored folder Git cannot see
+        let r = remove(&p, &c.path.to_string_lossy(), false).unwrap();
+        assert!(r.ok && r.cleared, "{}", r.message);
+        assert!(["check", "folder", "forget", "branch"].iter().all(|i| state(&r, i) == "done"), "every step done: {:?}", r.steps.iter().map(|s| (&s.id, &s.state)).collect::<Vec<_>>());
+        assert!(!c.path.exists());
+        assert!(g(&p, &["branch", "--list", "feat/*"]).is_empty(), "the merged branch is gone");
+    }
+
+    #[test]
+    fn a_leftover_folder_git_forgot_can_still_be_removed_and_its_branch_goes() {
+        let p = repo("leftover");
+        let c = ensure(&p, "T-0002", "Old one").unwrap();
+        g(&p, &["worktree", "remove", "--force", &c.path.to_string_lossy()]);
+        put(&c.path, "node_modules/x/y.js", "y"); // what a failed removal leaves
+        let info = overview(&p).unwrap();
+        let l = info.iter().find(|i| i.leftover).expect("the leftover shows up in the overview");
+        assert_eq!((l.branch.as_str(), l.changed), ("feat/T-0002-old-one", 0));
+        let r = remove(&p, &c.path.to_string_lossy(), false).unwrap();
+        assert!(r.ok, "{}", r.message);
+        assert!(!c.path.exists() && g(&p, &["branch", "--list", "feat/*"]).is_empty());
+    }
+
+    #[test]
+    fn a_leftover_with_real_files_is_refused_until_the_owner_agrees() {
+        let p = repo("realfiles");
+        let dir = dir_for(&p, "T-0003");
+        put(&dir, "src/work.txt", "unsaved");
+        let r = remove(&p, &dir.to_string_lossy(), false).unwrap();
+        assert!(!r.ok && state(&r, "check") == "failed" && state(&r, "folder") == "waiting");
+        assert!(dir.join("src").join("work.txt").exists(), "nothing was deleted");
+        assert!(remove(&p, &dir.to_string_lossy(), true).unwrap().ok && !dir.exists());
+    }
+
+    #[test]
+    fn a_branch_with_unmerged_commits_is_kept_unless_thrown_away() {
+        let p = repo("unmerged");
+        let c = ensure(&p, "T-0004", "Work").unwrap();
+        put(&c.path, "b.txt", "b");
+        g(&c.path, &["add", "."]);
+        g(&c.path, &["commit", "-q", "-m", "work"]);
+        let r = remove(&p, &c.path.to_string_lossy(), false).unwrap();
+        assert!(r.ok && state(&r, "branch") == "kept" && !c.path.exists());
+        assert!(!g(&p, &["branch", "--list", "feat/T-0004*"]).is_empty());
+    }
+
+    #[test]
+    fn a_locked_file_stops_the_removal_at_the_folder_step_and_a_second_try_finishes_it() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let p = repo("locked");
+        let c = ensure(&p, "T-0005", "Locked").unwrap();
+        put(&c.path, "node_modules/lib/busy.node", "x");
+        // a program holding the file open without letting anyone delete it
+        let held = fs::OpenOptions::new().read(true).share_mode(1).open(c.path.join("node_modules/lib/busy.node")).unwrap();
+        let r = remove(&p, &c.path.to_string_lossy(), false).unwrap();
+        assert!(!r.ok && !r.cleared);
+        assert_eq!(state(&r, "folder"), "failed");
+        assert!(r.steps.iter().find(|s| s.id == "folder").unwrap().detail.contains("busy.node"), "names the blocked file: {}", r.message);
+        assert_eq!((state(&r, "forget"), state(&r, "branch")), ("waiting", "waiting"));
+        assert!(!r.hint.is_empty());
+        drop(held);
+        let r2 = remove(&p, &c.path.to_string_lossy(), false).unwrap();
+        assert!(r2.ok && r2.cleared, "{}", r2.message);
+        assert!(!c.path.exists() && g(&p, &["branch", "--list", "feat/*"]).is_empty());
     }
 }

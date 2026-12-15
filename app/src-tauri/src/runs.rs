@@ -1,5 +1,5 @@
-// Runs of a workflow (decision 78 of kona-app.md): a workflow can run by itself. Each person works in turn and hands their written result to the next; no tickets are made.
-// The screen drives the run (it starts the sessions and sees when one finishes); this module only keeps the record, one plain file per run, `.kona/runs/<id>.json`, so a run
+// Meetings (decision 78 of kona-app.md, changed on 2026-12-15). The runs of the old workflows that ran by themselves are gone; this module keeps the record of a MEETING under the same name: the secretary proposes who to call, the people talk in rounds, the minutes end it.
+// The screen drives the meeting (it starts the sessions and sees when one finishes); this module only keeps the record, one plain file per meeting, `.kona/runs/<id>.json`, so a meeting
 // survives the window being reloaded, and the owner can read it without Kona. The record is the screen's own JSON, kept as it is: the core checks the name of the file, the
 // size and that it is an object with an `id`, and nothing else.
 use serde_json::Value;

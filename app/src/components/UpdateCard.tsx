@@ -13,7 +13,7 @@ export function UpdateCard({ running }: { running: number }) {
   if (!shown) return null;
   const pct = u.phase === "downloading" && u.total > 0 ? Math.min(100, Math.round((u.done / u.total) * 100)) : null;
   return (
-    <div role="status" aria-label="Update" className="absolute top-6 right-6 z-10 flex w-[380px] flex-col gap-3 px-card px-shadow p-2">
+    <div role="status" aria-label="Update" className="absolute top-6 right-6 z-10 flex w-[380px] max-w-[calc(100%-48px)] flex-col gap-3 px-card px-shadow p-2">
       {u.phase === "available" && (
         <>
           <div className="flex items-center gap-2.5"><KonaMark size={22} /><span className="font-bold">Kona {u.version} is ready</span></div>

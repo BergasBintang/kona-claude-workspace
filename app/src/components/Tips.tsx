@@ -2,8 +2,8 @@
 // It works on every `title` in the page: while the pointer is on an element its `title` is taken off (so the system shows nothing) and put back when the pointer leaves.
 import { useEffect, useState } from "react";
 
-type Tip = { text: string; x: number; y: number; above: boolean };
-const DELAY = 350, MAX_W = 320;
+type Tip = { text: string; x: number; y: number; above: boolean; max: number };
+const DELAY = 350, MAX_W_WIDE = 320;
 
 export function Tips() {
   const [tip, setTip] = useState<Tip | null>(null);
@@ -33,7 +33,8 @@ export function Tips() {
       timer = setTimeout(() => {
         const r = t.getBoundingClientRect();
         const above = r.bottom + 56 > window.innerHeight;
-        setTip({ text, above, x: Math.min(Math.max(r.left + r.width / 2, MAX_W / 2 + 8), window.innerWidth - MAX_W / 2 - 8), y: above ? r.top - 6 : r.bottom + 6 });
+        const max = Math.min(MAX_W_WIDE, window.innerWidth - 16); // never wider than the window
+        setTip({ text, above, max, x: Math.min(Math.max(r.left + r.width / 2, max / 2 + 8), window.innerWidth - max / 2 - 8), y: above ? r.top - 6 : r.bottom + 6 });
       }, DELAY);
     };
     const out = (e: PointerEvent) => { if (el && !(e.relatedTarget instanceof Node && el.contains(e.relatedTarget))) stop(); };
@@ -54,7 +55,7 @@ export function Tips() {
   if (!tip) return null;
   return (
     <div role="tooltip" className="px-shadow pointer-events-none fixed z-[70] w-max border-2 border-line-strong bg-surface-2 px-2 py-1 text-[13px] leading-5 break-words text-text"
-      style={{ left: tip.x, top: tip.y, maxWidth: MAX_W, transform: `translate(-50%, ${tip.above ? "-100%" : "0"})` }}>
+      style={{ left: tip.x, top: tip.y, maxWidth: tip.max, transform: `translate(-50%, ${tip.above ? "-100%" : "0"})` }}>
       {tip.text}
     </div>
   );

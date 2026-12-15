@@ -4,6 +4,7 @@
 // a second click on the pinned box opens its details in a dialog; a click on empty map or Esc lets go. The table under the map lists the same steps.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDismiss } from "../pick/parts";
+import { useKeepInView } from "../useKeepInView";
 import { usePageActive } from "../../lib/pageactive";
 import type { Brain } from "../../lib/brain/engine.ts";
 import { accessWords, journeyNotes, parseJourney, type Actor, type Journey, type Problem, type Step } from "../../lib/brain/journey.ts";
@@ -332,6 +333,7 @@ function ChecksMenu({ problems, flagged, markers, scanned, scanning, onProblems,
 }) {
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
+  const menu = useKeepInView(open);
   const close = useCallback(() => setOpen(false), []);
   useDismiss(open, wrap, close);
   const count = problems + markers;
@@ -347,7 +349,7 @@ function ChecksMenu({ problems, flagged, markers, scanned, scanning, onProblems,
         {count > 0 && <Glyph state={flagged ? "left" : "waiting"} size={16} />}Checks{count > 0 && <span className="font-normal text-text-secondary">{count}</span>}
       </Button>
       {open && (
-        <div role="menu" aria-label="Checks" className="absolute right-0 z-30 mt-2 flex w-72 flex-col border-2 border-line-strong bg-surface-2 p-1.5 px-shadow">
+        <div ref={menu} role="menu" aria-label="Checks" className="absolute right-0 z-30 mt-2 flex w-72 flex-col border-2 border-line-strong bg-surface-2 p-1.5 px-shadow">
           {items.map((i) => (
             <button key={i.key} type="button" role="menuitem" disabled={i.off} onClick={() => { close(); i.run(); }} className="flex cursor-pointer flex-col items-start gap-0.5 px-3 py-2 text-left hover:bg-surface-3 disabled:cursor-not-allowed disabled:opacity-60">
               <span className="text-[14px] font-bold text-text">{i.label}</span>

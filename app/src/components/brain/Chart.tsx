@@ -142,7 +142,7 @@ function ChartFigure({ c }: { c: ChartData }) {
         <div ref={box} className="relative" style={{ width: w }}>
           <Plot p={{ c, w, hidden, tt }} />
           {tip && (
-            <div aria-hidden="true" className="pointer-events-none absolute z-20 max-w-[260px] border-2 border-line-strong bg-surface-2 px-2.5 py-1.5 px-shadow"
+            <div aria-hidden="true" className="pointer-events-none absolute z-20 max-w-[min(260px,100%)] border-2 border-line-strong bg-surface-2 px-2.5 py-1.5 px-shadow"
               style={{ left: tip.x, top: tip.y, transform: `translate(${tip.x > w / 2 ? "calc(-100% - 12px)" : "12px"}, ${tip.y > 90 ? "calc(-100% - 10px)" : "10px"})` }}>
               <div className="font-pixel text-[14px] leading-5 text-text">{tip.title}</div>
               {tip.rows.map((r, i) => (

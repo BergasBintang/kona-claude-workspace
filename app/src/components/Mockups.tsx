@@ -540,7 +540,7 @@ function MockupView({ project, card, base, send, onBack }: { project: Project; c
         </p>
       )}
       {target && noteAt && (
-        <div role="group" aria-label="Note for this part" className="px-card absolute z-10 flex flex-col gap-1.5 p-2" style={{ left: noteAt.left, top: noteAt.top, width: NOTE_SIZE.w }}>
+        <div role="group" aria-label="Note for this part" className="px-card absolute z-10 flex flex-col gap-1.5 p-2" style={{ left: noteAt.left, top: noteAt.top, width: NOTE_SIZE.w, maxWidth: "100%" }}>
           <span className="truncate text-[14px] leading-5 font-bold">{partLabel(target.part)}</span>
           <span className="truncate text-[12px] leading-4 text-text-secondary">{measureLine(target.part)}</span>
           <div role="group" aria-label="Which devices this note is for" className="flex flex-wrap gap-1.5">

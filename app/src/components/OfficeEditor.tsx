@@ -4,6 +4,7 @@
 // Everything here changes a draft; nothing is kept until Save, which writes the project's own map (`.kona/office-map.json`). The standard office built into Kona is never changed.
 // The logic is in office/edit.ts (tested); this file is the screen.
 import { useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
+import { useKeepInView } from "./useKeepInView";
 import { Button, Glyph } from "./ui";
 import { Help } from "./Help";
 import { Confirm } from "./Confirm";
@@ -43,7 +44,7 @@ const DECOR: { id: string; label: string; kind: "window" | "door" | "art"; art?:
 ];
 /** What each screen without a person is for, in a few words (shown when the owner hovers over the part that opens it). */
 const SCREEN_USE: Record<string, string> = {
-  board: "the tickets, by what stage they are in", workflows: "the step-by-step jobs", worktrees: "the branches and the own copies of a folder", brain: "the notes of the project", files: "the files of the project",
+  board: "the tickets, by what stage they are in", workflows: "the meeting: ask a question, and the people look into it", worktrees: "the branches and the own copies of a folder", brain: "the notes of the project", files: "the files of the project",
   leftovers: "the work left behind by sessions that ended", servers: "the servers Kona may reach", costs: "what the sessions cost", settings: "this project's settings", mockups: "the mockups that people drew, to click through",
 };
 /** The words for a part that must be in the office: a short line on what it is for and what is lost without it. */
@@ -473,14 +474,17 @@ function drawDoorway(ctx: CanvasRenderingContext2D, i: number, j: number, axis: 
 
 /** One thing in the list: a picture and a name. A thing that exists once in the office and is already there is greyed out. */
 function Thing({ pic, label, picked, used = false, need, onClick }: { pic: React.ReactNode; label: string; picked: boolean; used?: boolean; /** what it is for, when the office must have it */ need?: string; onClick: () => void }) {
+  const [showNeed, setShowNeed] = useState(false); // what it is for shows while the pointer or the focus is on it, and stays inside the window
+  const needTip = useKeepInView<HTMLSpanElement>(showNeed);
   return (
     <button type="button" aria-pressed={picked} disabled={used} title={used && !need ? "Already in the office" : undefined} onClick={onClick}
+      onMouseEnter={() => setShowNeed(true)} onMouseLeave={() => setShowNeed(false)} onFocus={() => setShowNeed(true)} onBlur={() => setShowNeed(false)}
       className={`group relative flex items-center gap-2.5 border p-1.5 text-left text-[13px] ${used ? "cursor-not-allowed border-line-subtle bg-surface-2 text-text-disabled" : picked ? "border-accent bg-surface-3" : "border-line-subtle"}`}>
       {pic}<span className="flex min-w-0 flex-col"><span className="font-bold">{label}</span>{used && <span className="text-[12px] leading-4">Already in the office</span>}</span>
       {need && (
         <span className={`ml-auto shrink-0 self-start ${used ? "text-text-disabled" : "text-state-waiting"}`}>
           <Icon name="required" /><span className="sr-only">Required: </span>
-          <span role="tooltip" className="pointer-events-none absolute top-full right-0 z-20 mt-1 hidden w-[230px] border-2 border-line-strong bg-surface-2 p-2 text-[12px] leading-4 font-normal text-text group-hover:block group-focus-visible:block">{need}</span>
+          {showNeed && <span ref={needTip} role="tooltip" className="pointer-events-none absolute top-full right-0 z-20 mt-1 block w-[230px] border-2 border-line-strong bg-surface-2 p-2 text-[12px] leading-4 font-normal text-text">{need}</span>}
         </span>
       )}
     </button>
