@@ -17,6 +17,22 @@ const STATE: Record<string, { glyph: GlyphState; word: string }> = {
 };
 const NOBODY = "";
 
+/** What a worker is doing now, from their tickets (one session at a time): working, a handoff left to write, the next one ready, held up by an earlier link, or nothing. */
+function workerState(every: TicketView[], roleId: string): { glyph: GlyphState; word: string; id?: string } {
+  const mine = every.filter((t) => t.role === roleId);
+  const working = mine.find((t) => t.status === "in-progress");
+  if (working) return { glyph: "live", word: `Working on ${working.id}`, id: working.id };
+  const owed = mine.find((t) => (t.status === "review" || t.status === "done") && t.hands_off_to.length > 0 && t.handoff.trim() === "");
+  if (owed) return { glyph: "left", word: `No handoff yet: ${owed.id}`, id: owed.id };
+  const open = mine.filter((t) => t.status === "ready" || t.status === "backlog").map((t) => ({ t, waits: waitingFor(every, t) }));
+  const more = (n: number) => (n > 1 ? ` · +${n - 1} more` : "");
+  const readyAll = open.filter((x) => x.t.status === "ready" && x.waits.length === 0), ready = readyAll[0];
+  if (ready) return { glyph: "waiting", word: `Ready: ${ready.t.id}${more(readyAll.length)}`, id: ready.t.id };
+  const heldAll = open.filter((x) => x.waits.length > 0), held = heldAll[0];
+  if (held) return { glyph: "idle", word: `Waiting for ${held.waits[0].id}${more(heldAll.length)}`, id: held.t.id };
+  return { glyph: "idle", word: "Nothing to do" };
+}
+
 export function FlowView({ tickets: every, roles, showFinished, suggested = [], zoom, onFit, dialogOpen, onOpen }: { tickets: TicketView[]; roles: Role[]; /** the size the owner picked (1 is the readable size), or null for the readable size */ zoom: number | null; /** says the size at which the whole flow fits the window, so the Board's zoom buttons know when they are at it */ onFit: (fit: number) => void; /** a ticket is open in its dialog: Esc belongs to the dialog */ dialogOpen: boolean; /** links the owner is looking at but has not applied: drawn dashed, and they place the chains as if they were made */ suggested?: { from: string; to: string }[]; /** chains whose tickets are all done are shown too (the button for it is in the Board's top right) */ showFinished: boolean; onOpen: (id: string) => void }) {
   // a chain whose tickets are all done is put away; a done ticket in a chain that is still going stays, faded
   const finished = useMemo(() => finishedChains(every, flowEdges(every)), [every]);
@@ -135,7 +151,7 @@ export function FlowView({ tickets: every, roles, showFinished, suggested = [], 
             <div key={l.id || "nobody"} role="group" aria-label={role ? roleLabel(role) : "No worker yet"} className={`absolute left-0 flex items-start gap-0 border-t border-line-subtle ${i % 2 === 0 ? "bg-surface-1/40" : ""}`} style={{ top: l.top, height: l.height, width: lay.width }}>
               {/* stays at the left edge while the flow scrolls sideways, and covers the boxes that pass under it */}
               <div className="sticky left-0 z-20 flex shrink-0 items-start gap-2.5 self-stretch border-r border-line-subtle bg-ground pt-3.5 pl-8" style={{ width: LABEL }}>
-                {role ? <><RoleMark roleId={role.id} size={28} /><span className="min-w-0 text-[14px] leading-5 font-bold">{roleLabel(role)}</span></> : <span className="text-[14px] leading-5 font-bold text-text-secondary">No worker yet</span>}
+                {role ? (() => { const ws = workerState(every, role.id); return <><RoleMark roleId={role.id} size={28} /><span className="flex min-w-0 flex-col"><span className="text-[14px] leading-5 font-bold">{roleLabel(role)}</span>{ws.id ? <button type="button" data-worker-state={role.id} onClick={() => { setPicked(ws.id!); scroller.current?.querySelector(`[data-ticket="${ws.id}"]`)?.scrollIntoView({ block: "nearest", inline: "center" }); }} style={font} className={`flex cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-left text-[12px] leading-4 font-bold ${ws.glyph === "left" ? "text-state-left" : "text-text-secondary"}`}><Glyph state={ws.glyph} size={12} /><span className="truncate">{ws.word}</span></button> : <span className="flex items-center gap-1.5 text-[12px] leading-4 font-bold text-text-tertiary"><Glyph state={ws.glyph} size={12} />{ws.word}</span>}</span></>; })() : <span className="text-[14px] leading-5 font-bold text-text-secondary">No worker yet</span>}
               </div>
             </div>
           );

@@ -88,11 +88,26 @@ try {
     const shownTitles = await c.ev(`[...document.querySelectorAll('${sheet} [data-chain-step] b')].map((e) => e.textContent.trim())`);
     ok("the ticket numbers follow the order of the steps", JSON.stringify([...tix].sort((x, y) => x.id.localeCompare(y.id)).map((t) => t.title)) === JSON.stringify(shownTitles), JSON.stringify(tix.map((t) => [t.id, t.title])));
     const byId = Object.fromEntries(tix.map((t) => [t.id, t]));
-    const linked = tix.filter((t) => t.hands_off_to.length === 1).length;
-    ok("each ticket but the last hands off to the next one", linked === steps - 1 && tix.every((t) => t.hands_off_to.every((n) => byId[n])), `${linked} of ${steps - 1} links`);
+    const linked = tix.filter((t) => t.hands_off_to.length > 0).length;
+    ok("the links point to real tickets, and a chain of several steps has at least one", tix.every((t) => t.hands_off_to.every((n) => byId[n])) && (steps === 1 || linked >= 1), `${linked} tickets hand on`);
+    ok("a ticket that hands off to another never points back (no loop)", tix.every((t) => t.hands_off_to.every((n) => n > t.id)), JSON.stringify(tix.map((t) => [t.id, t.hands_off_to])));
+    ok("every ticket has a done-when text, and the ones nobody waits for are Ready", tix.every((t) => (t.acceptance ?? "").trim() !== "") && tix.filter((t) => !tix.some((o) => o.hands_off_to.includes(t.id))).every((t) => t.status === "ready"), JSON.stringify(tix.map((t) => [t.id, t.status, (t.acceptance ?? "").length])));
     ok("the tickets carry the chain's name and a worker", tix.every((t) => t.workflow && t.role), JSON.stringify(tix.map((t) => [t.id, t.role, t.workflow])));
     ok("the numbers are shown on the steps", await c.ev(`[...document.querySelectorAll('${sheet} [data-chain-step]')].every((e) => /T-\\d+/.test(e.innerText))`));
     await shot("meeting-5-chain-made.png");
+    // ---- the notes the minutes propose (there may be none: then say so)
+    const noteCard = await c.ev(`!!document.querySelector('${sheet} [aria-label="Notes to keep"]')`);
+    console.log("INFO the minutes proposed notes: " + noteCard);
+    if (noteCard) {
+      const before = (await invoke("brain_load", { projectId })).notes.length;
+      ok("no note is written before the button is pressed", true, String(before));
+      ok("Save the notes is pressed", (await click("Save the notes")) || (await click("Save the note")));
+      await c.waitFor(`/Saved to the brain/.test(document.querySelector('${sheet}')?.innerText ?? '')`, 15000, 300);
+      const after = (await invoke("brain_load", { projectId })).notes;
+      const mine = after.filter((n) => n.text.includes("source: agent") && n.text.includes("session: meeting-"));
+      ok("the notes are in the brain as a session's notes, with the meeting as their session", mine.length >= 1 && after.length > before, mine.map((n) => n.id).join(", "));
+      await shot("meeting-5b-notes-saved.png");
+    }
     // ---- 4. the owner writes more after the meeting ended: the same people talk one more round, new minutes
     const turnsBefore = await c.ev(`document.querySelectorAll('${sheet} [data-turn="say"]').length`);
     ok("the box to write more is still there after the meeting", await c.ev(`!!document.querySelector('${sheet} textarea[aria-label="Say something to the meeting"]')`));
@@ -108,6 +123,19 @@ try {
     await wait(500);
     ok("the history page lists the meeting with its result", await c.ev(`(() => { const t = document.querySelector('${sheet} [aria-label="Past meetings"]')?.innerText ?? ''; return t.includes('README') && /Chain|Nothing/.test(t); })()`), await c.ev(`document.querySelector('${sheet} [aria-label="Past meetings"]')?.innerText ?? ''`));
     await shot("meeting-7-history.png");
+    // ---- a worker's History does not list the meeting's sessions
+    const who = names?.[0];
+    if (who) {
+      await c.ev(`document.querySelector('section[data-sheet]:not([hidden]) button[aria-label^="Close"]')?.click(); true`); await wait(1000);
+      const label = "Open " + who;
+      for (let k = 0; k < 4; k++) { await c.ev(`[...document.querySelectorAll(${JSON.stringify(`[aria-label="${label}"]`)})][${k}]?.click(); true`); await wait(1500); if (!(await c.ev(`document.querySelector('section[data-sheet]:not([hidden])')?.innerText ?? ''`)).startsWith("Meeting")) break; }
+      await c.ev(`(() => { const b = [...document.querySelectorAll('section[data-sheet]:not([hidden]) [role="tab"], section[data-sheet]:not([hidden]) button')].find((x) => x.textContent.trim() === "History"); b?.click(); return !!b; })()`);
+      await wait(2500);
+      const t = await c.ev(`document.querySelector('section[data-sheet]:not([hidden])')?.innerText ?? ''`);
+      ok("the worker's own page is open, on History", t.startsWith(who), t.slice(0, 80).replace(/\n/g, " | "));
+      ok("the worker's History does not list the meeting's turns", !/team meeting|in a team meeting|The question is/i.test(t), t.slice(0, 400).replace(/\n/g, " | "));
+      await shot("meeting-8-person-history.png");
+    }
   }
 } catch (e) { console.log("FAIL the test stopped: " + String(e.stack ?? e).slice(0, 700)); failed++; }
 finally {

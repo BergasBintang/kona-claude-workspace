@@ -261,12 +261,19 @@ fn claude_temp_root() -> PathBuf {
     std::env::temp_dir().join("claude")
 }
 
+/// Where a session's temporary files go: a folder of its own in Kona's data folder (`tmp\<session id>`). Kona sets TEMP, TMP and TMPDIR to it when it starts the session, so
+/// whatever the session or the programs it starts write to the temp folder lands there, where it is counted, shown on the Leftovers page and can be cleaned (decision 130).
+pub fn session_tmp(base: &Path, session_id: &str) -> PathBuf {
+    base.join("tmp").join(session_id)
+}
+
 fn is_session_id(s: &str) -> bool {
     s.len() == 36 && s.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
 }
 
-fn find_session_dir(session_id: &str) -> Option<PathBuf> {
+fn find_session_dir(base: Option<&Path>, session_id: &str) -> Option<PathBuf> {
     if !is_session_id(session_id) { return None; }
+    if let Some(d) = base.map(|b| session_tmp(b, session_id)).filter(|d| d.is_dir()) { return Some(d); }
     let root = claude_temp_root();
     for proj in std::fs::read_dir(&root).ok()?.filter_map(Result::ok) {
         let d = proj.path().join(session_id);
@@ -290,26 +297,72 @@ fn measure(dir: &Path) -> (u64, u64, bool) {
     (bytes, files, false)
 }
 
-pub fn temp_for(session_ids: &[String]) -> Vec<TempInfo> {
+pub fn temp_for(base: Option<&Path>, session_ids: &[String]) -> Vec<TempInfo> {
     session_ids.iter().filter_map(|id| {
-        let d = find_session_dir(id)?;
+        let d = find_session_dir(base, id)?;
         let (bytes, files, partial) = measure(&d);
         Some(TempInfo { session_id: id.clone(), path: d.to_string_lossy().to_string(), bytes, files, partial })
     }).collect()
 }
 
 /// Delete one finished session's scratch folder. Refused while that session runs, and for anything outside `%TEMP%\claude`.
-pub fn clean_temp(tracker: &Tracker, session_id: &str) -> Result<String, String> {
+pub fn clean_temp(base: Option<&Path>, tracker: &Tracker, session_id: &str) -> Result<String, String> {
     if tracker.is_live(session_id) {
         return Err("That session is still running".into());
     }
-    let d = find_session_dir(session_id).ok_or("There is no scratch folder for that session")?;
-    let root = std::fs::canonicalize(claude_temp_root()).map_err(|e| e.to_string())?;
+    let d = find_session_dir(base, session_id).ok_or("There is no scratch folder for that session")?;
     let real = std::fs::canonicalize(&d).map_err(|e| e.to_string())?;
-    if !real.starts_with(&root) || real == root {
-        return Err("That folder is not inside Claude's scratch area".into());
+    // only inside Kona's own temp area for sessions, or Claude's scratch area in the system temp folder, and never the area itself
+    let inside = |root: PathBuf| std::fs::canonicalize(root).map(|r| real.starts_with(&r) && real != r).unwrap_or(false);
+    if !(inside(claude_temp_root()) || base.is_some_and(|b| inside(b.join("tmp")))) {
+        return Err("That folder is not inside a session's scratch area".into());
     }
     let (bytes, files, _) = measure(&real);
     std::fs::remove_dir_all(&real).map_err(|e| format!("Could not delete it: {e}"))?;
     Ok(format!("Deleted {files} files ({} KB).", bytes / 1024))
+}
+
+#[cfg(test)]
+mod tmp_tests {
+    use super::*;
+
+    const ID: &str = "0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0";
+
+    fn base(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("kona-tmp-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn a_sessions_temp_folder_is_found_counted_and_cleaned_inside_konas_own_area_only() {
+        let b = base("own");
+        let t = Tracker::new(&b);
+        let d = session_tmp(&b, ID);
+        assert_eq!(d, b.join("tmp").join(ID));
+        assert!(temp_for(Some(&b), &[ID.to_string()]).is_empty(), "nothing is listed before the folder exists");
+        std::fs::create_dir_all(d.join("claude").join("scratchpad")).unwrap();
+        std::fs::write(d.join("claude").join("scratchpad").join("a.txt"), "hello").unwrap();
+        std::fs::write(d.join("shot.png"), vec![0u8; 2048]).unwrap();
+        let found = temp_for(Some(&b), &[ID.to_string()]);
+        assert_eq!((found.len(), found[0].files, found[0].bytes), (1, 2, 2053));
+        assert!(clean_temp(Some(&b), &t, ID).unwrap().contains("Deleted 2 files"));
+        assert!(!d.exists() && b.join("tmp").exists(), "the session's folder goes, Kona's tmp area stays");
+        assert!(clean_temp(Some(&b), &t, ID).is_err(), "a second clean has nothing to delete");
+        let _ = std::fs::remove_dir_all(&b);
+    }
+
+    #[test]
+    fn a_name_that_is_not_a_session_id_is_never_looked_up_or_deleted() {
+        let b = base("bad");
+        let t = Tracker::new(&b);
+        std::fs::create_dir_all(b.join("tmp").join("..").join("keep")).unwrap();
+        for bad in ["..", "../keep", "tmp", ""] {
+            assert!(temp_for(Some(&b), &[bad.to_string()]).is_empty());
+            assert!(clean_temp(Some(&b), &t, bad).is_err());
+        }
+        assert!(b.join("keep").exists());
+        let _ = std::fs::remove_dir_all(&b);
+    }
 }

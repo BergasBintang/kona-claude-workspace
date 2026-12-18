@@ -2,6 +2,20 @@
 
 Newest first. How versions are named: `docs/VERSIONING.md`.
 
+## 0.62.0, 2026-12-18
+
+A meeting can now make a whole set of tickets and leave notes, its people stay at the table until it is finished, and a session's temporary files go to a folder Kona chooses.
+
+- **A meeting makes real tickets.** The chain can have up to 8 tickets. Each has a "Done when" line, and each names the tickets that carry on from it, so a chain can branch (two start when one ends) and join (one waits for two). A ticket can only point to a later one, so there is no loop. The tickets are made in step order, with proper text (what each waits for and who it hands to); the ones nobody waits for are Ready.
+- **A meeting can leave notes.** The minutes can propose up to 3 notes (a decision with its reason, a fact the code does not show, an open question). They show on the result card and are written to the brain only when you press Save the notes, each as its own note that a later session may update.
+- **The workers stay at the table.** The chair and everyone invited stay seated, and cannot start a conversation of their own, until the meeting is finished (also while it waits for you, or stopped). Starting a new meeting frees them. Their page says In a meeting.
+- **A meeting leaves no mark on a worker's History.** Its turns are not listed in History or the person's chat, and they no longer write a session note each.
+- **Removing a worktree shows its steps while they happen.** Before, the dialog said Working and nothing else until it was over.
+- **The Flow page says what each worker is doing.** Under each name: Working on T-0100, No handoff yet: T-0096, Ready: T-0108 (and how many more), Waiting for T-0110 (and how many more) or Nothing to do. A click goes to that ticket.
+- **Temporary files go where Kona says.** Each session gets a folder of its own in Kona's data folder, and TEMP, TMP and TMPDIR point to it, Claude's own scratch folder included. The Leftovers page counts it and cleans it when you press Clean up.
+- **Proof.** 473 JS tests and 202 Rust tests passed. In the dev window on throwaway projects: two real meetings on Haiku (30 of 30 checks: tickets with done-when text, notes saved to the brain, History empty, a held worker refused with the reason), a real session whose temp files landed in its own folder (9 of 9), the worktree removal and the Flow page looked at by eye. Everything made by the tests was removed.
+- **Not checked.** The installed program (the dev window was used), a branching or joining chain written by a real secretary (only the reading of one is tested), a stopped meeting holding its people, the meeting lock in the core (it is on the screen only), and a session resumed from before this version (it keeps its old temp folder until it starts again).
+
 ## 0.61.0, 2026-12-16
 
 Two things in the Meeting that left you stuck: "Not now" ended it, and a finished meeting had no box to write in.

@@ -3,7 +3,7 @@
 // A meeting never starts a session before the owner has asked a question, and the rounds never start before the owner has pressed Start. The record is saved at every change (one file per
 // meeting in `.kona/runs/`), so it is not lost when the window is reloaded; one that was going when Kona was closed is shown as stopped.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { createTicket, runDelete, runList, runSave, updateTicket, type Project, type Role } from "./api";
+import { createTicket, loadBrain, meetingSaveNote, runDelete, runList, runSave, updateTicket, type Project, type Role } from "./api";
 import type { Session } from "./sessions";
 import {
   chainDescription, DEFAULT_ROUNDS, HARD_ROUNDS, isActive, lastReply, markStale, minutesPrompt, newMeeting, proposalPrompt, readMeeting, readMinutes, readProposal, readRound, roundPrompt, setStatus, speakPrompt, TURN_MAX,
@@ -84,7 +84,8 @@ export function useMeetings(deps: MeetingDeps) {
     commit({ ...get(id), working: { role: role.id, who, since: Date.now() } });
     try {
       sid = await dep.startTurn(role, prompt);
-      commit({ ...get(id), working: { role: role.id, who, sessionId: sid, since: Date.now() } });
+      const started = get(id);
+      commit({ ...started, sessionIds: [...(started.sessionIds ?? []), sid], working: { role: role.id, who, sessionId: sid, since: Date.now() } });
       const t0 = Date.now();
       for (;;) {
         if (cut.current.has(id)) throw new Cut();
@@ -188,12 +189,13 @@ export function useMeetings(deps: MeetingDeps) {
     if (!chair) throw new Error("There is no secretary in the office any more.");
     commit(setStatus(get(id), "minutes"));
     cut.current.delete(id);
-    let prompt = minutesPrompt(get(id), team());
+    const noteIds = await loadBrain(d.current.project!.id).then((b) => b.notes.filter((n) => n.layer === "project").map((n) => n.id)).catch(() => [] as string[]);
+    let prompt = minutesPrompt(get(id), team(), noteIds);
     for (let attempt = 0; attempt < 2; attempt++) {
       const r = await takeTurn(id, chair, prompt);
       push(id, { round: 0, kind: "note", role: CHAIR, who: nameOf(chair), text: "", cost: r.cost });
       const mins = readMinutes(r.text, roleIds(), CHAIR);
-      if (mins) { commit({ ...setStatus(get(id), "done"), agreed: mins.agreed, open: mins.open, verdict: mins.verdict }); return; }
+      if (mins) { commit({ ...setStatus(get(id), "done"), agreed: mins.agreed, open: mins.open, verdict: mins.verdict, notes: mins.notes, notesSaved: [] }); return; }
       prompt += "\n\nYour last reply was not the JSON that was asked for. Reply again with ONLY the JSON object.";
     }
     throw new Error("The minutes could not be read. Try again.");
@@ -287,7 +289,7 @@ export function useMeetings(deps: MeetingDeps) {
       for (const s of m.seats) { const b = d.current.busy(s.role); if (b) { d.current.notify(b); return null; } }
       const was = m.chain?.state === "made" ? m.chain.ids.filter(Boolean) : [];
       const made = was.length ? withTurn(m, { round: m.round, kind: "note", role: "", who: "", text: `The chain was made before this: ${was.join(" → ")}. They stay on the Board.`, cost: 0 }) : m;
-      commit({ ...setStatus(made, "running"), verdict: undefined, agreed: "", open: "", chain: undefined, next: undefined, callOn: [], limit: m.round + 1, error: undefined });
+      commit({ ...setStatus(made, "running"), verdict: undefined, agreed: "", open: "", chain: undefined, notes: undefined, notesSaved: undefined, next: undefined, callOn: [], limit: m.round + 1, error: undefined });
       push(id, { round: m.round + 1, kind: "owner", role: "", who: "You", text: clip(t, 1000), cost: 0 });
       void go(id);
       return null;
@@ -311,21 +313,25 @@ export function useMeetings(deps: MeetingDeps) {
     cut.current.delete(id);
   }, []);
 
-  /** Make the chain: one ticket for each step, in the order of the steps (so T-0001 is step 1), then the links from each ticket to the one that carries on from it. Returns the ids in step order. */
+  /** Make the chain: one ticket for each step, in the order of the steps (so T-0001 is step 1) with its done-when text; the steps nobody waits for are Ready. Then the links, from each ticket to every ticket that carries on from it, so
+   * a chain can branch and join. Returns the ids in step order. */
   const makeChain = useCallback(async (id: string): Promise<string[]> => {
     const m = get(id), dep = d.current;
     if (!dep.project || !m || m.verdict?.kind !== "chain" || m.chain?.state === "made") throw new Error("There is no chain to make.");
     const steps = m.verdict.steps, ids: string[] = new Array(steps.length).fill("");
+    const who = (i: number) => nameOf(roleOf(steps[i].role) ?? ({ name: steps[i].role } as Role));
+    const waits = (i: number) => steps.flatMap((s, k) => (s.then.includes(i) ? [k] : []));
     try {
       for (let i = 0; i < steps.length; i++) {
-        const s = steps[i], nx = steps[i + 1];
+        const s = steps[i];
         const t = await createTicket(dep.project.id, {
-          title: s.title, role: s.role, description: chainDescription(m, s, i, steps.length, nx ? { title: nx.title, who: nameOf(roleOf(nx.role) ?? ({ name: nx.role } as Role)) } : undefined),
+          title: s.title, role: s.role, acceptance: s.done || undefined, status: waits(i).length === 0 ? "ready" : "backlog",
+          description: chainDescription(m, s, i, steps.length, s.then.map((j) => ({ title: steps[j].title, who: who(j) })), waits(i).map((k) => ({ id: ids[k], title: steps[k].title }))),
           workflow: m.verdict.title,
         });
         ids[i] = t.id;
       }
-      for (let i = 0; i < steps.length - 1; i++) await updateTicket(dep.project.id, ids[i], { hands_off_to: [ids[i + 1]] });
+      for (let i = 0; i < steps.length; i++) if (steps[i].then.length) await updateTicket(dep.project.id, ids[i], { hands_off_to: steps[i].then.map((j) => ids[j]) });
     } catch (e) {
       throw new Error(`Made ${ids.filter(Boolean).length} of ${steps.length} tickets, then: ${plain(e)}. Look at the Board before trying again.`);
     }
@@ -333,7 +339,20 @@ export function useMeetings(deps: MeetingDeps) {
     return ids;
   }, [commit]);
 
+  /** Write the notes the minutes proposed into the project's brain (the owner pressed Save). Each is a note of its own, never over an existing one. Returns the ids written. */
+  const saveNotes = useCallback(async (id: string): Promise<string[]> => {
+    const m = get(id), dep = d.current;
+    if (!dep.project || !m?.notes?.length) throw new Error("There are no notes to save.");
+    const saved = [...(m.notesSaved ?? [])];
+    for (const n of m.notes) {
+      const wrote = await meetingSaveNote(dep.project.id, { title: n.title, kind: n.kind, topic: n.topic, body: n.body, session: m.id, role: m.chair.role });
+      saved.push(wrote);
+    }
+    commit({ ...get(id), notesSaved: saved });
+    return saved;
+  }, [commit]);
+
   const declineChain = useCallback((id: string) => { const m = get(id); if (m && m.verdict?.kind === "chain" && !m.chain) commit({ ...m, chain: { state: "declined", ids: [] } }); }, [commit]);
 
-  return { meetings, ask, answerAsk, setSeats, start, more, finish, retry, say, remove, makeChain, declineChain };
+  return { meetings, ask, answerAsk, setSeats, start, more, finish, retry, say, remove, makeChain, declineChain, saveNotes };
 }

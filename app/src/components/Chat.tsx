@@ -28,8 +28,8 @@ const RUN_BADGE: Record<RunState, { state: GlyphState; label: string }> = {
 export type Attached = { mediaType: string; data: string; url: string };
 
 /** The top of the chat: who it is, how they are doing, what ticket they are on, what it cost, and the buttons. `s` is null before the first message. */
-export function PersonHeader({ role, s, onNote, onEnd, onNew, onCompact }: {
-  role: Role; s: Session | null; onNote?: () => void; onEnd?: () => void; onNew?: () => void; onCompact?: () => void;
+export function PersonHeader({ role, s, held, onNote, onEnd, onNew, onCompact }: {
+  role: Role; s: Session | null; /** the person sits at the table of a meeting that is not finished */ held?: boolean; onNote?: () => void; onEnd?: () => void; onNew?: () => void; onCompact?: () => void;
 }) {
   const b = s ? RUN_BADGE[s.run] : null;
   const live = !!s && s.run !== "ended";
@@ -44,7 +44,7 @@ export function PersonHeader({ role, s, onNote, onEnd, onNew, onCompact }: {
         <div className="flex min-w-0 flex-col gap-1.5">
           <h1 className="m-0 truncate text-[22px] leading-[30px] font-bold">{roleLabel(role)}</h1>
           <div className="flex flex-wrap items-center gap-3 text-[13px] leading-5 text-text-secondary">
-            {b ? <Badge state={b.state} label={b.label} /> : <Badge state="idle" label="Free" />}
+            {b ? <Badge state={b.state} label={b.label} /> : <Badge state={held ? "waiting" : "idle"} label={held ? "In a meeting" : "Free"} />}
             {s?.ticketId && <span className="font-bold text-text">{s.ticketId}</span>}
             {s && s.workDir !== s.folder && <span className="font-bold text-text-secondary" title={s.workDir}>Own copy</span>}
           </div>
@@ -499,13 +499,13 @@ export function Composer({ run, who, onSend, busyHint, queue = [], onQueue, onSe
 }
 
 /** A person with no conversation yet: who they are and what they do, then the message box. The first message starts the session. */
-export function EmptyChat({ role, project, kit, onTools, onFirst, busyHint, error }: {
-  role: Role; project: Project; kit?: RoleKit; onTools?: () => void; onFirst: (text: string, images: Attached[]) => void; busyHint?: string | null; error?: string | null;
+export function EmptyChat({ role, project, kit, onTools, onFirst, busyHint, error, held }: {
+  role: Role; held?: boolean; project: Project; kit?: RoleKit; onTools?: () => void; onFirst: (text: string, images: Attached[]) => void; busyHint?: string | null; error?: string | null;
 }) {
   useErrorToast(error); // a failure to start is told in the toast at the bottom right
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col">
-      <PersonHeader role={role} s={null} />
+      <PersonHeader role={role} s={null} held={held} />
       <div className="mx-8 h-px bg-line-subtle" />
       <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-8 pt-6 pb-3">
         <div className="flex max-w-[620px] flex-col gap-2">

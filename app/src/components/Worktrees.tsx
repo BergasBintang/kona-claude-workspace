@@ -2,6 +2,7 @@
 // left the main branch, how far it went, how far the main branch moved on), then one card per copy with its state, who owns it
 // (a ticket, or nobody) and the safe actions: merge into the main branch, remove. Anything that changes files asks first.
 import { useCallback, useEffect, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { mergeWorktree, removeWorktree, worktreeOverview, type Project, type RemoveReport, type RemoveStep, type WorktreeInfo } from "../lib/api";
 import { Button, Glyph, type GlyphState } from "./ui";
 import { Confirm } from "./Confirm";
@@ -61,6 +62,7 @@ const STEP_VIEW: Record<RemoveStep["state"], { glyph: GlyphState; word: string; 
   done: { glyph: "done", word: "Done", tone: "text-state-done" },
   kept: { glyph: "done", word: "Kept", tone: "text-state-done" },
   skipped: { glyph: "idle", word: "Not needed", tone: "text-text-tertiary" },
+  running: { glyph: "live", word: "Working", tone: "text-text" },
   waiting: { glyph: "idle", word: "Waiting", tone: "text-text-tertiary" },
   failed: { glyph: "left", word: "Stopped here", tone: "text-state-left" },
 };
@@ -95,15 +97,23 @@ export function Worktrees({ project, onChanged }: { project: Project; onChanged:
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [report, setReport] = useState<RemoveReport | null>(null);
+  const [live, setLive] = useState<RemoveStep[] | null>(null);
 
   const load = useCallback(() => { worktreeOverview(project.id).then((l) => { setList(l); setError(null); }).catch((e) => { setList([]); setError(String(e)); }); }, [project.id]);
   useEffect(() => { setList(null); load(); const t = setInterval(load, 8000); return () => clearInterval(t); }, [load]);
 
   const ask = (kind: Pending["kind"], w: WorktreeInfo) => { setPending({ kind, w }); setDiscard(false); setActionError(null); setReport(null); };
-  const close = () => { setPending(null); setReport(null); };
+  const close = () => { setPending(null); setReport(null); setLive(null); };
+  // the steps of a removal arrive while it runs, so the dialog shows which one is working
+  useEffect(() => {
+    if (!busy || pending?.kind !== "remove") return;
+    let off: (() => void) | undefined, gone = false;
+    listen<RemoveStep[]>("worktree-remove-progress", (e) => setLive(e.payload)).then((f) => { if (gone) f(); else off = f; }).catch(() => {});
+    return () => { gone = true; off?.(); };
+  }, [busy, pending?.kind]);
   const run = async () => {
     if (!pending) return;
-    setBusy(true); setActionError(null);
+    setBusy(true); setActionError(null); setLive(null);
     try {
       if (pending.kind === "merge") {
         toastOk(await mergeWorktree(project.id, pending.w.path)); setPending(null); load(); onChanged();
@@ -111,7 +121,7 @@ export function Worktrees({ project, onChanged }: { project: Project; onChanged:
         // a removal answers with its steps; one that stopped stays open on them, so the owner sees what blocked it and can try again
         const r = await removeWorktree(project.id, pending.w.path, discard);
         load(); onChanged();
-        if (r.ok) { toastOk(r.message); close(); } else setReport(r);
+        if (r.ok) { setLive(r.steps); await new Promise((f) => setTimeout(f, 900)); toastOk(r.message); close(); } else setReport(r);
       }
     } catch (e) { setActionError(String(e)); } finally { setBusy(false); }
   };
@@ -178,10 +188,10 @@ export function Worktrees({ project, onChanged }: { project: Project; onChanged:
         <Confirm title={report ? (report.cleared ? "Removed, but one step is left" : "The removal stopped") : w.leftover ? "Remove this leftover folder?" : w.missing ? "Forget this copy?" : "Remove this copy?"}
           confirmLabel={report ? "Try again" : discard ? "Remove and throw away" : w.leftover ? "Remove folder" : "Remove copy"} cancelLabel={report ? "Close" : "Cancel"} noConfirm={!!report?.cleared} danger={discard && !report}
           busy={busy} disabled={!report && w.changed > 0 && !discard} error={actionError} onConfirm={run} onCancel={close}>
-          {report ? (
+          {report || (busy && live) ? (
             <>
-              <Steps report={report} />
-              {report.hint && <p className="m-0 text-text">{report.hint}</p>}
+              <Steps report={report ?? { ok: false, message: "", hint: "", steps: live!, cleared: false }} />
+              {report?.hint && <p className="m-0 text-text">{report.hint}</p>}
             </>
           ) : (<>
           <p className="m-0">{w.leftover ? <>Git no longer knows this folder. A removal stopped half way and left <span className="font-mono text-[13px]">{w.path}</span> behind. It is deleted from the disk.</> : w.missing ? "Its folder is already gone. Git will forget it." : <>This deletes the folder <span className="font-mono text-[13px]">{w.path}</span> from the disk.</>}</p>

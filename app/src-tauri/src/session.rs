@@ -270,9 +270,11 @@ pub async fn start(app: AppHandle, sessions: &Sessions, folder: String, role: Op
     // the role's brief is added to Claude's own instructions; the mode and model come from the role unless the owner changed them
     // and the voice, when it is on for this session (it changes wording only; see persona.rs for the scope clause)
     let voice_prompt = match &role { Some(r) => Persona::for_role(&r.person, r.persona.trim(), &r.voice, persona.enabled).prompt(), None => persona.prompt() }; // a person talks in their own voice; with no role the shared one
-    let extra: Vec<String> = role.as_ref().map(|r| if r.person.is_empty() { r.brief.trim().to_string() } else { format!("Your name is {}. {}", r.person, r.brief.trim()) }).filter(|b| !b.is_empty()).into_iter().chain(skill_notes(&kit))
+    let mut extra: Vec<String> = role.as_ref().map(|r| if r.person.is_empty() { r.brief.trim().to_string() } else { format!("Your name is {}. {}", r.person, r.brief.trim()) }).filter(|b| !b.is_empty()).into_iter().chain(skill_notes(&kit))
         .chain(crate::ssh::allowed_prompt(&ssh_hosts, role.as_ref().map(|r| r.id.as_str())))
         .chain(ticket.as_ref().map(|t| tickets::prompt_for(t, &folder, &tickets::incoming(&tickets::dir(std::path::Path::new(&folder)), &t.id)))).chain(digest.filter(|d| !d.trim().is_empty())).chain(team_prompt(&team, role.as_ref().map(|r| r.id.as_str()))).chain([BRAIN_RULES.to_string(), READABLE_FILES.to_string()]).chain(voice_prompt).collect();
+    // where temporary files go (decision 130): the folder is also in TEMP, so programs that read it need no telling; this line is for the writes a person makes by hand
+    if let Some(tmp) = base.as_deref().map(|b| crate::leftovers::session_tmp(b, &id)) { extra.push(format!("Temporary files (scratch scripts, screenshots, logs, downloads) go in {}. TEMP, TMP and TMPDIR already point there. Do not leave them in the project or anywhere else.", tmp.to_string_lossy())); }
     if !extra.is_empty() {
         cmd.args(["--append-system-prompt", &extra.join("\n\n")]);
     }
@@ -313,6 +315,10 @@ pub async fn start(app: AppHandle, sessions: &Sessions, folder: String, role: Op
         cmd.env("CLAUDE_CONFIG_DIR", dir);
     }
     crate::accounts::shut_out_pc_login(&mut cmd);
+    // the session's temporary files go to a folder of its own in Kona's data folder (decision 130): TEMP and TMP are what Windows programs read, TMPDIR what Node and Git Bash read
+    if let Some(tmp) = base.as_deref().map(|b| crate::leftovers::session_tmp(b, &id)).filter(|d| std::fs::create_dir_all(d).is_ok()) {
+        cmd.env("TEMP", &tmp).env("TMP", &tmp).env("TMPDIR", &tmp);
+    }
     cmd.current_dir(&work_dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

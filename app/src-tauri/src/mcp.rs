@@ -31,6 +31,43 @@ fn slug(s: &str) -> String {
     out.trim_matches('-').chars().take(60).collect::<String>().trim_matches('-').to_string()
 }
 
+/// A note the secretary proposed in a meeting, written when the owner presses Save. It is a note of its own: an id that is taken gets -2, -3 and so on, so nothing of anyone's is overwritten.
+/// It counts as a session's note (source agent), so any later session may update it with save_note. Returns the id.
+pub fn save_meeting_note(project: &Path, title: &str, kind: &str, topic: &str, body: &str, session: &str, role: &str) -> Result<String, String> {
+    let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    if title.is_empty() || body.trim().is_empty() { return Err("The note needs a title and a text".into()); }
+    if body.trim_start().starts_with("---") { return Err("The note text must not start with front matter".into()); }
+    if brain_search::contains_secret(body) || brain_search::contains_secret(&title) { return Err("That note looks like it holds a secret (a key, a token or a password), so it was not saved. Leave it out and say where it is kept instead.".into()); }
+    let kind = if ["decision", "topic", "open", "note"].contains(&kind) { kind } else { "note" };
+    let base = slug(&title);
+    if !brain::valid_id(&base) { return Err("Give the note a title with letters or digits in it".into()); }
+    let mut id = base.clone();
+    let mut n = 2;
+    while brain::dir(project).join(format!("{id}.md")).exists() { id = format!("{}-{n}", base.chars().take(56).collect::<String>().trim_end_matches('-')); n += 1; }
+    let today: String = tickets::now().chars().take(10).collect();
+    let topic = brain::clean_topic(topic);
+    let mut text = format!("---
+title: {title}
+kind: {kind}
+date: {today}
+");
+    if !topic.is_empty() { text.push_str(&format!("topic: {topic}
+")); }
+    if kind == "open" { text.push_str("status: open
+"); }
+    text.push_str(&format!("source: agent
+session: {session}
+"));
+    if !role.is_empty() { text.push_str(&format!("role: {role}
+")); }
+    text.push_str(&format!("---
+{}
+", body.trim()));
+    brain::save(project, &id, &text)?;
+    brain::regenerate_indexes(project);
+    Ok(id)
+}
+
 /// The front matter keys Kona writes itself on a note a session saves. Any other key a note has (where a document was moved from, its status) is kept when the note is saved again.
 const MANAGED: [&str; 11] = ["title", "kind", "date", "updated", "status", "source", "session", "role", "ticket", "tickets", "topic"];
 
@@ -566,6 +603,19 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         Temp(Ctx { dir: tickets::dir(&d), project: d, who: "session test".into(), session: "abc12345-0000".into(), role: "backend".into(), ticket: String::new(), roles: vec![], team: crate::roles::starting_roles(), base: PathBuf::new(), config_dir: None })
+    }
+
+    #[test]
+    fn a_meeting_note_is_written_as_a_session_note_and_never_over_another() {
+        let c = ctx("meetingnote");
+        let a = save_meeting_note(&c.project, "Use the queue", "decision", "Imports", "We use the queue because of the limit.", "meeting-1", "secretary").unwrap();
+        let b = save_meeting_note(&c.project, "Use the queue", "weird", "", "A second note with the same title.", "meeting-2", "secretary").unwrap();
+        assert_eq!((a.as_str(), b.as_str()), ("use-the-queue", "use-the-queue-2"));
+        let text = std::fs::read_to_string(brain::dir(&c.project).join("use-the-queue.md")).unwrap();
+        assert!(text.contains("kind: decision") && text.contains("topic: Imports") && text.contains("source: agent") && text.contains("session: meeting-1") && text.contains("role: secretary"), "{text}");
+        assert!(std::fs::read_to_string(brain::dir(&c.project).join("use-the-queue-2.md")).unwrap().contains("kind: note"));
+        assert!(save_meeting_note(&c.project, "Key", "note", "", "the token is sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789", "m", "secretary").is_err());
+        assert!(save_meeting_note(&c.project, "  ", "note", "", "x", "m", "").is_err());
     }
 
     #[test]

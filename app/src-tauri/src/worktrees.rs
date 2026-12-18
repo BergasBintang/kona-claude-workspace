@@ -377,13 +377,18 @@ fn fail(mut steps: Vec<Step>, id: &str, detail: String, hint: &str) -> Result<Re
     Ok(Report { ok: false, message: format!("Stopped at “{label}”. {detail}"), hint: hint.to_string(), steps, cleared: false })
 }
 
-pub fn remove(project: &Path, path: &str, discard: bool) -> Result<Report, String> {
+#[cfg(test)]
+pub fn remove(project: &Path, path: &str, discard: bool) -> Result<Report, String> { remove_with(project, path, discard, &|_| {}) }
+
+/// Like `remove`, and `on` hears the steps each time one starts ("running") or ends, so the screen can show them while they happen.
+pub fn remove_with(project: &Path, path: &str, discard: bool, on: &dyn Fn(&[Step])) -> Result<Report, String> {
     let (e, base, leftover) = find(project, path)?;
     let dir = PathBuf::from(&e.path);
     let mut steps: Vec<Step> = [("check", "Look for work that is not saved"), ("folder", "Delete the folder"), ("forget", "Tell Git the copy is gone"), ("branch", "Delete the branch")]
         .iter().map(|(id, label)| Step { id: id.to_string(), label: label.to_string(), state: "waiting".into(), detail: String::new() }).collect();
 
     // 1. work that would be lost
+    set(&mut steps, "check", "running", ""); on(&steps);
     let exists = dir.exists();
     let changed = if leftover { real_files(&dir) } else if exists { git(&dir, &["status", "--porcelain", "--untracked-files=normal"]).map(|t| t.lines().filter(|l| !l.trim().is_empty()).count() as u32).unwrap_or(0) } else { 0 };
     let (ahead, _) = if !e.branch.is_empty() && !base.is_empty() { counts(project, &base, &e.branch) } else { (0, 0) };
@@ -392,11 +397,13 @@ pub fn remove(project: &Path, path: &str, discard: bool) -> Result<Report, Strin
         return fail(steps, "check", d, "Save what you need from the folder, or tick the box to throw it away, then try again.");
     }
     set(&mut steps, "check", "done", if changed > 0 { format!("{} will be thrown away.", plural(changed, "file", "files")) } else { "Nothing unsaved.".into() });
+    on(&steps);
 
     // 2. the folder: Git first, then Kona itself for what Git leaves behind
     if !exists {
         set(&mut steps, "folder", "skipped", "The folder was already gone.");
     } else {
+        set(&mut steps, "folder", "running", ""); on(&steps);
         let mut note = String::from("Git deleted it.");
         if !leftover {
             let mut args = vec!["worktree", "remove"];
@@ -420,12 +427,15 @@ pub fn remove(project: &Path, path: &str, discard: bool) -> Result<Report, Strin
         }
         set(&mut steps, "folder", "done", note);
     }
+    on(&steps);
 
     // 3. Git's own list
+    set(&mut steps, "forget", "running", ""); on(&steps);
     let _ = git(project, &["worktree", "prune"]);
     let listed = list(project).map(|l| l.iter().any(|x| norm(&x.path) == norm(&e.path))).unwrap_or(false);
     if listed { return fail(steps, "forget", "Git still lists the copy.".into(), "Press Try again. If it stays, run “git worktree prune” in the project folder."); }
     set(&mut steps, "forget", "done", if leftover { "Git had already forgotten it." } else { "Git no longer lists it." });
+    set(&mut steps, "branch", "running", ""); on(&steps);
 
     // 4. the branch
     let mut message = if leftover { "Removed the leftover folder.".to_string() } else { "Removed the copy.".to_string() };

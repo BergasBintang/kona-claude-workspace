@@ -9,7 +9,8 @@ import type { Session } from "./sessions.ts";
 export const DEFAULT_ROUNDS = 3;
 export const HARD_ROUNDS = 5;
 export const MAX_SEATS = 5;
-export const MAX_STEPS = 6;
+export const MAX_STEPS = 8;
+export const MAX_NOTES = 3;
 /** the longest thing one person says in one turn that is kept and handed on */
 export const TURN_MAX = 1500;
 const TEXT_MAX = 1200;
@@ -17,7 +18,10 @@ const TEXT_MAX = 1200;
 export type Seat = { role: string; who: string; why: string };
 export type TurnKind = "say" | "chair" | "owner" | "note";
 export type Turn = { id: string; round: number; kind: TurnKind; role: string; who: string; text: string; cost: number; at: number };
-export type ChainStep = { title: string; role: string; body: string; handoff: string };
+/** One ticket of the chain. `then` lists the steps (counted from 0) that carry on from this one, so a chain can branch (two steps start when this one ends) and join (one step waits for two). */
+export type ChainStep = { title: string; role: string; body: string; handoff: string; done: string; then: number[] };
+/** A note the secretary would keep for the team (a decision, a fact, an open question); it is written to the brain only when the owner presses Save. */
+export type MeetingNote = { title: string; kind: "decision" | "topic" | "open" | "note"; topic: string; body: string };
 export type Verdict = { kind: "nothing"; why: string } | { kind: "chain"; title: string; steps: ChainStep[] };
 /** proposing: the Secretary is choosing who to call; proposed: the list waits for the owner; running: the rounds go on; more: the limit is reached and the owner is asked for one more round;
  * minutes: the Secretary is writing them; done; stopped: cut short (it can write the minutes from what was said) */
@@ -40,6 +44,10 @@ export type Meeting = {
   agreed?: string; open?: string; verdict?: Verdict;
   /** the owner's answer to a chain: the tickets that were made, or that it was left */
   chain?: { state: "made" | "declined"; ids: string[] };
+  /** notes the minutes propose, and the ids of the ones the owner saved */
+  notes?: MeetingNote[]; notesSaved?: string[];
+  /** every session this meeting started: they are not the person's own conversations, so History and the person's chat leave them out */
+  sessionIds?: string[];
   error?: string;
 };
 
@@ -56,6 +64,8 @@ export function newMeeting(question: string, chair: { role: string; who: string 
 }
 
 export const isActive = (m: Meeting): boolean => m.status === "proposing" || m.status === "running" || m.status === "minutes";
+/** The people stay at the table, and cannot start a conversation of their own, until the meeting is finished (or the owner starts a new one): true for every status but done. */
+export const holdsSeats = (m: Meeting | undefined): m is Meeting => !!m && m.status !== "done";
 export const totalCost = (m: Meeting): number => m.turns.reduce((n, t) => n + (t.cost || 0), 0);
 export const clip = (s: string, n: number): string => (s.length > n ? s.slice(0, n).trimEnd() + "…" : s);
 
@@ -120,15 +130,17 @@ export function roundPrompt(m: Meeting, round: number): string {
   ].join("\n\n");
 }
 
-export function minutesPrompt(m: Meeting, team: TeamLine[]): string {
+export function minutesPrompt(m: Meeting, team: TeamLine[], noteIds: string[] = []): string {
   return [
     `You are ${m.chair.who}, the secretary, in the chair of a team meeting. The question was:\n"${m.question}"`,
     `What was said:\n${transcript(m)}`,
     `The people who can be given work (id, name, job):\n${team.map((t) => `- ${t.id}: ${t.who}, ${t.job}`).join("\n")}`,
-    `Write the minutes. Do not use tools. Reply with ONLY a JSON object, nothing before or after it:\n{"agreed": "what the room agreed, in one or two sentences", "open": "what is still open or disagreed, in one or two sentences, or an empty string", "verdict": <one of the two below>}\n` +
+    `Write the minutes. Do not use tools. Reply with ONLY a JSON object, nothing before or after it:\n{"agreed": "what the room agreed, in one or two sentences", "open": "what is still open or disagreed, in one or two sentences, or an empty string", "verdict": <one of the two below>, "notes": [<zero to ${MAX_NOTES} notes>]}\n` +
       `Nothing to do: {"kind": "nothing", "why": "one sentence"}\n` +
-      `Work to do: {"kind": "chain", "title": "a short name for the whole job", "steps": [{"title": "short ticket title", "role": "<id from the list>", "body": "what to do and why, two to four sentences", "handoff": "what this person must tell the next one when they finish (leave empty for the last step)"}]}\n` +
-      `Use a chain only when there is real work. Between 1 and ${MAX_STEPS} steps, in the order they must happen, one ticket for one person each. Give the work to the person best placed to do it, not only to people who spoke.`,
+      `Work to do: {"kind": "chain", "title": "a short name for the whole job", "steps": [{"title": "short ticket title", "role": "<id from the list>", "body": "what to do and why, two to four sentences, with where to look", "done_when": "how the owner can tell this ticket is finished", "handoff": "what this person must tell the people who carry on from them (empty when nobody does)", "then": [<numbers of the steps that carry on from this one>]}]}\n` +
+      `Make the work as a real set of tickets, the way a good product owner would: between 1 and ${MAX_STEPS} steps, numbered from 1 in the order they are written, one ticket for one person each. "then" says which steps carry on from this one and may only point to a LATER step. Two steps may carry on from the same one when they can run side by side, and one step may be named by two steps when it needs both done first. A step nothing carries on from is a last step. Give each ticket a done_when the owner can check. Give the work to the person best placed to do it, not only to people who spoke. Use a chain only when there is real work.\n` +
+      `A note keeps what the team must still know when this meeting is forgotten, so every later session finds it in the brain: {"title": "3 to 10 words", "kind": "decision" or "topic" or "open" or "note", "topic": "a short topic name, or empty", "body": "the text, in plain words, up to 150 words, linking to an existing note with [[its-id]] where it belongs"}. Write a note only for a decision with its reason, a fact the code does not show, or an open question that must not be lost. No secrets, no keys. Write none when the meeting settled nothing worth keeping.` +
+      (noteIds.length ? `\nNotes the brain already has (link to these with [[id]]): ${noteIds.slice(0, 30).join(", ")}.` : ""),
   ].join("\n\n");
 }
 
@@ -182,38 +194,59 @@ export function readRound(text: string): { say: string; next: "continue" | "fini
   return { say: say || text.trim(), next };
 }
 
-export type Minutes = { agreed: string; open: string; verdict: Verdict };
+/** The notes the secretary proposes: a title and a text each, at most MAX_NOTES; the kind is one of four (a note otherwise). */
+export function readNotes(v: unknown): MeetingNote[] {
+  if (!Array.isArray(v)) return [];
+  const out: MeetingNote[] = [];
+  for (const n of v as Record<string, unknown>[]) {
+    const title = str(n?.title, 120), body = str(n?.body, 1500);
+    if (!title || !body) continue;
+    const kind = (["decision", "topic", "open", "note"].includes(String(n?.kind)) ? n.kind : "note") as MeetingNote["kind"];
+    out.push({ title, kind, topic: str(n?.topic, 40), body });
+    if (out.length >= MAX_NOTES) break;
+  }
+  return out;
+}
 
-/** The minutes. A chain keeps only steps for people of the office (never the secretary), with a title, at most MAX_STEPS; the last step hands nothing on. Null when the reply is not usable. */
+export type Minutes = { agreed: string; open: string; verdict: Verdict; notes: MeetingNote[] };
+
+/** The minutes. A chain keeps only steps for people of the office (never the secretary), with a title, at most MAX_STEPS. "then" counts the steps as the secretary wrote them (from 1); a step that was dropped
+ * moves the others up, and only a LATER step may be named, so there is never a loop. With no "then" anywhere the steps run one after the other. A step nothing carries on from hands nothing on. Null when the reply is not usable. */
 export function readMinutes(text: string, roleIds: string[], chairRole: string): Minutes | null {
   const o = extractJson(text) as Record<string, unknown> | null;
   if (!o || typeof o !== "object") return null;
   const v = (o.verdict ?? {}) as Record<string, unknown>;
   const agreed = str(o.agreed, TEXT_MAX), open = str(o.open, TEXT_MAX);
+  const notes = readNotes(o.notes);
   if (v.kind === "chain" && Array.isArray(v.steps)) {
-    const steps: ChainStep[] = [];
-    for (const s of v.steps as Record<string, unknown>[]) {
+    const steps: ChainStep[] = [], kept: number[] = [];
+    for (const [i, s] of (v.steps as Record<string, unknown>[]).entries()) {
       const role = str(s?.role, 60), title = str(s?.title, 160);
       if (!title || !role || role === chairRole || !roleIds.includes(role)) continue;
-      steps.push({ title, role, body: str(s?.body, TEXT_MAX), handoff: str(s?.handoff, 400) });
+      steps.push({ title, role, body: str(s?.body, TEXT_MAX), handoff: str(s?.handoff, 400), done: str(s?.done_when, 400), then: Array.isArray(s?.then) ? (s.then as unknown[]).map(Number) : [] });
+      kept.push(i + 1);
       if (steps.length >= MAX_STEPS) break;
     }
     if (steps.length > 0) {
-      steps[steps.length - 1].handoff = "";
-      return { agreed, open, verdict: { kind: "chain", title: str(v.title, 120) || steps[0].title, steps } };
+      const place = new Map(kept.map((n, k) => [n, k]));
+      const given = steps.some((s) => s.then.length > 0);
+      steps.forEach((s, k) => { s.then = [...new Set(s.then.map((n) => place.get(n)).filter((j): j is number => j !== undefined && j > k))].sort((x, y) => x - y); });
+      if (!given) steps.forEach((s, k) => { if (k < steps.length - 1) s.then = [k + 1]; });
+      steps.forEach((s) => { if (s.then.length === 0) s.handoff = ""; });
+      return { agreed, open, verdict: { kind: "chain", title: str(v.title, 120) || steps[0].title, steps }, notes };
     }
   }
-  if (v.kind === "nothing" || v.kind === "chain") return { agreed, open, verdict: { kind: "nothing", why: str(v.why, 300) || "Nothing needs to be done." } };
+  if (v.kind === "nothing" || v.kind === "chain") return { agreed, open, verdict: { kind: "nothing", why: str(v.why, 300) || "Nothing needs to be done." }, notes };
   return null;
 }
 
-/** The tickets of a chain, in the order they must be MADE: the last first, so each can name the one that carries on from it. `ids[i]` is the id of ticket i once made. */
-export function chainDescription(m: Meeting, step: ChainStep, index: number, total: number, next?: { title: string; who: string }): string {
+export function chainDescription(m: Meeting, step: ChainStep, index: number, total: number, next: { title: string; who: string }[] = [], before: { id: string; title: string }[] = []): string {
   const lines = [step.body.trim() || step.title, `From a meeting about: ${m.question}`];
   if (m.agreed) lines.push(`The meeting agreed: ${m.agreed}`);
   if (m.open) lines.push(`Still open: ${m.open}`);
   lines.push(`This is step ${index + 1} of ${total}.`);
-  if (next && step.handoff) lines.push(`When you finish, hand over to ${next.who} (${next.title}): ${step.handoff}`);
+  if (before.length) lines.push(`It starts when ${before.map((b) => `${b.id} (${b.title})`).join(" and ")} ${before.length === 1 ? "is" : "are"} in Review or Done. Read their handoff first.`);
+  if (next.length && step.handoff) lines.push(`When you finish, hand over to ${next.map((n) => `${n.who} (${n.title})`).join(" and ")}: ${step.handoff}`);
   return lines.join("\n\n");
 }
 
@@ -229,7 +262,7 @@ export function markStale(m: Meeting, now = Date.now()): Meeting {
 
 /** Who sits at the meeting table while the meeting goes on: the chair and everybody invited. `seatOf` gives each person's chair number. */
 export function seatedOf(m: Meeting | undefined, seatOf: Record<string, number>): Record<string, number> {
-  if (!m || !(isActive(m) || m.status === "more")) return {};
+  if (!holdsSeats(m)) return {};
   const out: Record<string, number> = {};
   for (const r of [m.chair.role, ...m.seats.map((s) => s.role)]) if (seatOf[r] !== undefined) out[r] = seatOf[r];
   return out;
@@ -240,7 +273,7 @@ function readVerdict(v: unknown): Verdict | undefined {
   if (!o || typeof o !== "object") return undefined;
   if (o.kind === "nothing") return { kind: "nothing", why: str(o.why, 300) };
   if (o.kind !== "chain" || !Array.isArray(o.steps)) return undefined;
-  const steps = (o.steps as Record<string, unknown>[]).slice(0, MAX_STEPS).map((s) => ({ title: str(s?.title, 160), role: str(s?.role, 60), body: str(s?.body, TEXT_MAX), handoff: str(s?.handoff, 400) })).filter((s) => s.title && s.role);
+  const steps = (o.steps as Record<string, unknown>[]).slice(0, MAX_STEPS).map((s) => ({ title: str(s?.title, 160), role: str(s?.role, 60), body: str(s?.body, TEXT_MAX), handoff: str(s?.handoff, 400), done: str(s?.done, 400), then: (Array.isArray(s?.then) ? (s.then as unknown[]) : []).map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n < MAX_STEPS) })).filter((s) => s.title && s.role);
   return steps.length ? { kind: "chain", title: str(o.title, 120) || steps[0].title, steps } : undefined;
 }
 
@@ -269,6 +302,8 @@ export function readMeeting(v: unknown): Meeting | null {
     next: o.next === "continue" || o.next === "finish" ? o.next : undefined,
     agreed: str(o.agreed, TEXT_MAX) || undefined, open: str(o.open, TEXT_MAX) || undefined, verdict,
     chain: ch && (ch.state === "made" || ch.state === "declined") ? { state: ch.state, ids: (Array.isArray(ch.ids) ? ch.ids : []).filter((x): x is string => typeof x === "string").slice(0, MAX_STEPS) } : undefined,
+    notes: readNotes(o.notes), notesSaved: (Array.isArray(o.notesSaved) ? o.notesSaved : []).filter((x): x is string => typeof x === "string").slice(0, MAX_NOTES),
+    sessionIds: (Array.isArray(o.sessionIds) ? o.sessionIds : []).filter((x): x is string => typeof x === "string").slice(-300),
     error: str(o.error, 400) || undefined,
   };
 }

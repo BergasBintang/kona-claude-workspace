@@ -44,7 +44,7 @@ export type WorktreeInfo = {
   conflicts: string[]; last_subject: string; last_when: string; ticket_id?: string | null; ticket_title?: string | null; running: number;
   /** a folder Git no longer knows, left by a removal that stopped half way; `changed` counts its files */ leftover: boolean;
 };
-export type RemoveStep = { id: "check" | "folder" | "forget" | "branch"; label: string; state: "waiting" | "done" | "kept" | "skipped" | "failed"; detail: string };
+export type RemoveStep = { id: "check" | "folder" | "forget" | "branch"; label: string; state: "waiting" | "running" | "done" | "kept" | "skipped" | "failed"; detail: string };
 export type RemoveReport = { ok: boolean; message: string; hint: string; steps: RemoveStep[]; cleared: boolean };
 export type LeftoverItem = {
   pid: number; key: string; name: string; cmd: string; ports: number[]; session_id: string; first_seen: string; age_secs: number; left_behind: boolean; ignored: boolean;
@@ -127,6 +127,8 @@ export const sessionTemp = (sessionIds: string[]) => invoke<TempInfo[]>("session
 export const sessionTempClean = (sessionId: string) => invoke<string>("session_temp_clean", { sessionId });
 export const loadBrain = (projectId: string) => invoke<BrainData>("brain_load", { projectId });
 export const saveNote = (projectId: string, id: string, text: string) => invoke<BrainNote>("brain_save", { projectId, id, text });
+/** Write a note that a meeting proposed; resolves with its id (a taken id gets a number after it). */
+export const meetingSaveNote = (projectId: string, n: { title: string; kind: string; topic: string; body: string; session: string; role: string }) => invoke<string>("meeting_save_note", { projectId, ...n });
 export const deleteNote = (projectId: string, id: string) => invoke<void>("brain_delete", { projectId, id });
 export const wantedList = (projectId: string) => invoke<Wanted[]>("brain_wanted", { projectId });
 export const wantedAdd = (projectId: string, question: string) => invoke<Wanted[]>("brain_wanted_add", { projectId, question });

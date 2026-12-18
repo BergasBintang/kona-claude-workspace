@@ -33,6 +33,8 @@ export type MeetingProps = {
   onRemove: (id: string) => void;
   onMakeChain: (id: string) => Promise<string[]>;
   onDecline: (id: string) => void;
+  /** write the notes the minutes proposed into the project's brain; resolves with the ids */
+  onSaveNotes: (id: string) => Promise<string[]>;
   notify: (text: string) => void;
   dispatch: (a: any) => void;
 };
@@ -304,12 +306,18 @@ function More({ m, onMore, onFinish }: MeetingProps & { m: MeetingRecord }) {
 }
 
 /** The minutes and what the meeting ended in. */
-function Result({ m, roles, onMakeChain, onDecline, notify }: MeetingProps & { m: MeetingRecord }) {
+function Result({ m, roles, onMakeChain, onDecline, onSaveNotes, notify }: MeetingProps & { m: MeetingRecord }) {
   const [busy, setBusy] = useState(false);
+  const [noting, setNoting] = useState(false);
+  const saveNotes = async () => {
+    setNoting(true);
+    try { const ids = await onSaveNotes(m.id); notify(`Saved ${ids.length === 1 ? "1 note" : `${ids.length} notes`} to the brain: ${ids.join(", ")}.`); }
+    catch (e) { notify(String(e).replace(/^Error:\s*/, "")); } finally { setNoting(false); }
+  };
   const v = m.verdict;
   const make = async () => {
     setBusy(true);
-    try { const ids = await onMakeChain(m.id); notify(`Made ${ids.length} ${ids.length === 1 ? "ticket" : "tickets"}: ${ids.join(" → ")}. They are on the Board; the Flow page draws the chain.`); }
+    try { const ids = await onMakeChain(m.id); notify(`Made ${ids.length} ${ids.length === 1 ? "ticket" : "tickets"}: ${ids.join(", ")}. They are on the Board; the Flow page draws the chain.`); }
     catch (e) { notify(String(e).replace(/^Error:\s*/, "")); } finally { setBusy(false); }
   };
   return (
@@ -327,7 +335,7 @@ function Result({ m, roles, onMakeChain, onDecline, notify }: MeetingProps & { m
       )}
       {v?.kind === "chain" && (
         <div className="flex flex-col gap-3 border border-line-subtle border-l-4 border-l-accent bg-surface-2 px-5 py-4" role="group" aria-label="The chain">
-          <span className="text-[13px] leading-5 text-text-tertiary">A chain of {v.steps.length} {v.steps.length === 1 ? "ticket" : "tickets"}{v.steps.length > 1 ? ", one after the other" : ""}</span>
+          <span className="text-[13px] leading-5 text-text-tertiary">A chain of {v.steps.length} {v.steps.length === 1 ? "ticket" : "tickets"}</span>
           <b className="text-[17px] leading-6">{v.title}</b>
           <ol className="m-0 flex list-none flex-col p-0">
             {v.steps.map((s, i) => (
@@ -335,10 +343,11 @@ function Result({ m, roles, onMakeChain, onDecline, notify }: MeetingProps & { m
                 <div className="flex items-start gap-3 border border-line-subtle bg-surface-1 px-3.5 py-2.5">
                   <span className="flex h-[26px] w-[26px] shrink-0 items-center justify-center border-2 border-line-strong bg-surface-3 text-[13px] leading-none font-bold">{i + 1}</span>
                   <div className="flex min-w-0 flex-1 flex-col"><b className="text-[15px] leading-6">{s.title}</b>
-                    <span className="text-[14px] leading-5 text-text-secondary">{personOf(roles, s.role)}{i < v.steps.length - 1 ? ` · hands to ${i + 2}: ${s.handoff || "what they did"}` : " · the last step"}</span></div>
+                    <span className="text-[14px] leading-5 text-text-secondary">{personOf(roles, s.role)}{(() => { const from = v.steps.flatMap((x, k) => (x.then.includes(i) ? [k + 1] : [])); return from.length ? ` · starts after ${from.join(" and ")}` : " · can start now"; })()}{s.then.length ? ` · hands to ${s.then.map((j) => j + 1).join(" and ")}: ${s.handoff || "what they did"}` : " · the last step"}</span>
+                    {s.done && <span className="text-[13px] leading-5 text-text-tertiary">Done when: {s.done}</span>}</div>
                   {m.chain?.ids[i] && <span className="font-mono text-[13px] font-bold text-text-secondary">{m.chain.ids[i]}</span>}
                 </div>
-                {i < v.steps.length - 1 && <span aria-hidden="true" className="ml-[13px] h-3.5 border-l-2 border-accent" />}
+                {i < v.steps.length - 1 && <span aria-hidden="true" className="ml-[13px] h-3 border-l-2 border-line-strong" />}
               </li>
             ))}
           </ol>
@@ -349,6 +358,22 @@ function Result({ m, roles, onMakeChain, onDecline, notify }: MeetingProps & { m
             </div>
           )}
           {m.chain?.state === "made" && <span className="flex items-center gap-2 text-[14px] leading-5 font-bold text-state-done"><Glyph state="done" size={16} />Made. The tickets are on the Board.</span>}
+        </div>
+      )}
+      {m.notes && m.notes.length > 0 && (
+        <div className="flex flex-col gap-3 border border-line-subtle border-l-4 border-l-line-strong bg-surface-2 px-5 py-4" role="group" aria-label="Notes to keep">
+          <b className="text-[16px] leading-6">{m.notes.length === 1 ? "A note for the team" : `${m.notes.length} notes for the team`}</b>
+          <ul className="m-0 flex list-none flex-col gap-2 p-0">
+            {m.notes.map((n, i) => (
+              <li key={i} className="flex flex-col gap-0.5 border border-line-subtle bg-surface-1 px-3.5 py-2.5">
+                <span className="flex items-center justify-between gap-3"><b className="text-[15px] leading-6">{n.title}</b><span className="shrink-0 text-[13px] leading-5 text-text-tertiary">{n.kind}{n.topic ? ` · ${n.topic}` : ""}</span></span>
+                <span className="text-[14px] leading-5 whitespace-pre-wrap text-text-secondary">{n.body}</span>
+              </li>
+            ))}
+          </ul>
+          {(m.notesSaved?.length ?? 0) > 0
+            ? <span className="flex items-center gap-2 text-[14px] leading-5 font-bold text-state-done"><Glyph state="done" size={16} />Saved to the brain: {m.notesSaved!.join(", ")}.</span>
+            : <div className="flex items-center justify-between gap-3"><span className="text-[13px] leading-5 text-text-tertiary">Nothing is written until you press Save. Every later session finds the notes with search_brain.</span><Button onClick={() => void saveNotes()} disabled={noting}>{noting ? "Saving…" : m.notes.length === 1 ? "Save the note" : "Save the notes"}</Button></div>}
         </div>
       )}
     </div>

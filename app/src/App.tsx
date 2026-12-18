@@ -27,7 +27,7 @@ import { Costs } from "./components/Costs";
 import { Board } from "./components/Board";
 import { Meeting, MEETING_TABS, type MeetingTab } from "./components/Meeting";
 import { useMeetings } from "./lib/usemeeting";
-import { seatedOf } from "./lib/meetingrun";
+import { holdsSeats, seatedOf } from "./lib/meetingrun";
 import cats from "./office/cats.json";
 import { Worktrees } from "./components/Worktrees";
 import { Leftovers } from "./components/Leftovers";
@@ -176,8 +176,8 @@ export default function App() {
     // every message from every running `claude`, forwarded by the Rust core
     const un = listen<{ sessionId: string; record: unknown }>("session-event", (e) => {
       dispatch({ type: "event", sessionId: e.payload.sessionId, record: e.payload.record });
-      // a session that ends writes its own note into the brain (unless the owner turned that off)
-      if ((e.payload.record as { type?: string })?.type === "kona/exited" && autoNoteOn()) void noteSession(e.payload.sessionId, false);
+      // a session that ends writes its own note into the brain (unless the owner turned that off); a turn of a meeting does not: the minutes are the record
+      if ((e.payload.record as { type?: string })?.type === "kona/exited" && autoNoteOn() && !meetingIdsRef.current.has(e.payload.sessionId)) void noteSession(e.payload.sessionId, false);
     });
     return () => { void un.then((f) => f()); };
   }, []);
@@ -312,6 +312,9 @@ export default function App() {
   // the office's actions keep one identity, so the office does not redraw for a reason it cannot see
   const openPlace = useCallback((p: Place) => { if (!tryOpen(`place:${p}`)) return; setPerson(null); setPlace(p); }, [tryOpen]);
   const projectRef = useRef(project);
+  const heldRef = useRef<Record<string, boolean>>({}); // the people the open meeting holds at its table
+  const meetingIdsRef = useRef<Set<string>>(new Set()); // every session a meeting started: they are not a person's own conversations
+  const meetingIds = { has: (id: string) => meetingIdsRef.current.has(id) };
   projectRef.current = project;
   // a click on a person opens their sheet, on the chat
   const openPerson = useCallback((roleId: string) => {
@@ -321,8 +324,10 @@ export default function App() {
     if (!had) setTabs((m) => ({ ...m, [roleId]: "chat" }));
   }, [tryOpen]);
   // a person does one thing at a time in a project (decision 62): why a new conversation with them is refused, or null when they are free (the core refuses too, whatever asks)
-  const busyMessage = (roleId: string | null): string | null => {
+  // `own` is the meeting itself asking for a turn: it may use the people it holds at the table; anybody else may not
+  const busyMessage = (roleId: string | null, own = false): string | null => {
     const p = projectRef.current, st = live.current.state, r = live.current.roles.find((x) => x.id === roleId);
+    if (!own && roleId && heldRef.current[roleId] !== undefined) return `${r?.person || "This person"} is in a meeting. Finish it, or start a new one, on the Meeting page before starting anything else.`;
     const s = roleId && p ? st.order.map((id) => st.sessions[id]).find((x) => x.roleId === roleId && x.run !== "ended" && samePlace(x.folder, p.folder)) : undefined;
     if (!s) return null;
     const who = r?.person || "This person";
@@ -330,7 +335,7 @@ export default function App() {
   };
   const names = useMemo(() => Object.fromEntries(roles.map((r) => [r.id, roleLabel(r)])), [roles]);
   // the conversation shown with a person: their latest session in this project that the owner did not put away
-  const sessionOf = (roleId: string | null): Session | null => (roleId && project ? state.order.map((id) => state.sessions[id]).filter((s) => s.roleId === roleId && samePlace(s.folder, project.folder) && !dismissed[s.id]).pop() ?? null : null);
+  const sessionOf = (roleId: string | null): Session | null => (roleId && project ? state.order.map((id) => state.sessions[id]).filter((s) => !meetingIds.has(s.id) && s.roleId === roleId && samePlace(s.folder, project.folder) && !dismissed[s.id]).pop() ?? null : null);
   /** the open and ended conversations of this project, oldest first (the MCP section of the Access page reads what each started) */
   const projectSessions = (): Session[] => (project ? state.order.map((id) => state.sessions[id]).filter((s) => samePlace(s.folder, project.folder)) : []);
   // A worker's `list_connections` says how each tool server started in each person's open conversation. Claude Code tells only this window, so the window keeps it for the
@@ -520,7 +525,7 @@ export default function App() {
   // Development builds only: `kona.meeting.model` in localStorage sets the model of every turn, so a real-window test can run on the cheapest one.
   const startMeetingTurn = async (role: Role, prompt: string): Promise<string> => {
     if (!project) throw new Error("Open a project first.");
-    const busy = busyMessage(role.id);
+    const busy = busyMessage(role.id, true);
     if (busy) throw new Error(busy);
     const accountId = accountOf(project);
     if (!accountId) throw new Error(NO_ACCOUNT);
@@ -536,10 +541,12 @@ export default function App() {
     return id;
   };
   const meeting = useMeetings({
-    project, roles, sessions: state.sessions, startTurn: startMeetingTurn, notify: setNotice, busy: busyMessage,
+    project, roles, sessions: state.sessions, startTurn: startMeetingTurn, notify: setNotice, busy: (id) => busyMessage(id, true),
     stopSession: (id) => invoke<void>("stop_session", { sessionId: id }),
   });
   const seated = useMemo(() => seatedOf(meeting.meetings[0], SEAT_OF), [meeting.meetings]);
+  meetingIdsRef.current = new Set(meeting.meetings.flatMap((m) => m.sessionIds ?? []));
+  { const h = meeting.meetings[0]; heldRef.current = holdsSeats(h) ? Object.fromEntries([h.chair.role, ...h.seats.map((x) => x.role)].map((r) => [r, true])) : {}; } // the people at the table cannot start a conversation of their own (busyMessage reads this)
 
   if (import.meta.env.DEV && window.location.hash === "#kit") return <Kit />; // the base pickers on show, development only
 
@@ -582,7 +589,7 @@ export default function App() {
       case "leftovers": return <Leftovers state={state} roles={roles} overview={loHere} folder={project?.folder}onRefresh={() => { void leftoverOverview().then(setLo); }} />;
       case "worktrees": return <Worktrees project={project} onChanged={() => {}} />;
       case "board": return <Board project={project} roles={roles} state={state} view={boardView} onFail={failNotice} onStart={startTicket} onOpenSession={(id) => openPerson(state.sessions[id]?.roleId ?? "secretary")} />;
-      case "workflows": return <Meeting tab={meetingTab} onTab={setMeetingTab} project={project} roles={roles} meetings={meeting.meetings} sessions={state.sessions} dispatch={dispatch} notify={setNotice} onAsk={async (q) => { await meeting.ask(q); }} onAnswerAsk={meeting.answerAsk} onSetSeats={meeting.setSeats} onStart={meeting.start} onMore={meeting.more} onFinish={meeting.finish} onRetry={meeting.retry} onSay={meeting.say} onRemove={(id) => void meeting.remove(id)} onMakeChain={meeting.makeChain} onDecline={meeting.declineChain} />;
+      case "workflows": return <Meeting tab={meetingTab} onTab={setMeetingTab} project={project} roles={roles} meetings={meeting.meetings} sessions={state.sessions} dispatch={dispatch} notify={setNotice} onAsk={async (q) => { await meeting.ask(q); }} onAnswerAsk={meeting.answerAsk} onSetSeats={meeting.setSeats} onStart={meeting.start} onMore={meeting.more} onFinish={meeting.finish} onRetry={meeting.retry} onSay={meeting.say} onRemove={(id) => void meeting.remove(id)} onMakeChain={meeting.makeChain} onDecline={meeting.declineChain} onSaveNotes={meeting.saveNotes} />;
       case "costs": return <Costs project={project} roles={roles} accounts={accounts} />;
       default: return null;
     }
@@ -620,7 +627,7 @@ export default function App() {
       const myTab: PersonTab = tabs[role.id] || "chat";
       return (
         <Sheet key={key} pageKey={key} hidden={hidden} title={roleLabel(role)} tabs={freshFor(role.id) > 0 ? PERSON_TABS.map((t) => (t.id === "skills" ? { ...t, label: `Skills · ${freshFor(role.id)} new` } : t)) : PERSON_TABS} active={myTab} onTab={(id) => setTabs((m) => ({ ...m, [role.id]: id as PersonTab }))} keepDraftOnTab onClose={() => endPage(key)} onMinimize={() => { if (hidden) return; keepShown(); }} registry={guards} guard={sheetGuard}>
-          <PersonSheet tab={myTab} onTab={(t) => setTabs((m) => ({ ...m, [role.id]: t }))} role={role} project={project} session={mine} history={history} historyMore={historyMore} onHistoryMore={showMoreHistory} accountId={accountOf(project)} kit={kits[role.id] ?? { skills: [], mcp: [], notes: {} }} error={hidden ? null : personError} dispatch={dispatch as (a: unknown) => void}
+          <PersonSheet held={heldRef.current[role.id] === true} tab={myTab} onTab={(t) => setTabs((m) => ({ ...m, [role.id]: t }))} role={role} project={project} session={mine} history={history.filter((e) => !meetingIds.has(e.id))} historyMore={historyMore} onHistoryMore={showMoreHistory} accountId={accountOf(project)} kit={kits[role.id] ?? { skills: [], mcp: [], notes: {} }} error={hidden ? null : personError} dispatch={dispatch as (a: unknown) => void}
             onFirst={(text, images) => void sendFirst(role, text, images)} onResume={(e) => void resume(role, e)} onNew={() => mine && void newConversation(mine)} onNote={() => mine && void noteSession(mine.id, true)}
             onSaveAnswer={(text) => mine && void saveAnswer(mine.id, text)} onKitSaved={(id, kit) => setKits((all) => ({ ...all, [id]: kit }))} />
         </Sheet>

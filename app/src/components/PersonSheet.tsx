@@ -10,7 +10,8 @@ import type { Session } from "../lib/sessions";
 export type PersonTab = "chat" | "history" | "skills" | "tools";
 export const PERSON_TABS: { id: PersonTab; label: string }[] = [{ id: "chat", label: "Chat" }, { id: "history", label: "History" }, { id: "skills", label: "Skills" }, { id: "tools", label: "Tools" }];
 
-export function PersonSheet({ tab, role, project, session, history, historyMore, onHistoryMore, accountId, kit, error, dispatch, onTab, onFirst, onResume, onNew, onNote, onSaveAnswer, onKitSaved }: {
+export function PersonSheet({ tab, role, project, session, history, historyMore, onHistoryMore, accountId, kit, error, dispatch, onTab, onFirst, onResume, onNew, onNote, onSaveAnswer, onKitSaved, held }: {
+  held?: boolean;
   tab: PersonTab; role: Role; project: Project; session: Session | null; history: Earlier[]; historyMore: number; onHistoryMore: () => void; accountId: string | null; kit: RoleKit; error: string | null; dispatch: (a: unknown) => void; onTab: (t: PersonTab) => void;
   onFirst: (text: string, images: Attached[]) => void; onResume: (e: Earlier) => void; onNew: () => void; onNote: () => void; onSaveAnswer: (text: string) => void;
   onKitSaved: (roleId: string, kit: RoleKit) => void;
@@ -20,7 +21,7 @@ export function PersonSheet({ tab, role, project, session, history, historyMore,
       <div className={tab === "chat" ? "flex min-h-0 min-w-0 flex-1" : "hidden"}>
         {session
           ? <Chat key={session.id} s={session} role={role} dispatch={dispatch} onNote={onNote} onSaveAnswer={onSaveAnswer} onNew={onNew} />
-          : <EmptyChat role={role} project={project} kit={kit} onTools={() => onTab("tools")} onFirst={onFirst} error={error} />}
+          : <EmptyChat role={role} held={held} project={project} kit={kit} onTools={() => onTab("tools")} onFirst={onFirst} error={error} />}
       </div>
       <div className={tab === "history" ? "flex min-h-0 min-w-0 flex-1" : "hidden"}>
         <HistoryList role={role} items={history} more={historyMore} onMore={onHistoryMore} onResume={onResume} busy={!!session && session.run !== "ended"} />

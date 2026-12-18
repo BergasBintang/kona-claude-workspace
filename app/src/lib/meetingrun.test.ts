@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  DEFAULT_ROUNDS, extractJson, HARD_ROUNDS, isActive, lastReply, markStale, MAX_SEATS, MAX_STEPS, minutesPrompt, newMeeting, proposalPrompt, readMeeting, readMinutes, readProposal, readRound,
+  chainDescription, DEFAULT_ROUNDS, extractJson, HARD_ROUNDS, isActive, lastReply, markStale, MAX_SEATS, MAX_STEPS, minutesPrompt, newMeeting, proposalPrompt, readMeeting, readMinutes, readProposal, readRound,
   roundPrompt, seatedOf, setStatus, speakPrompt, totalCost, transcript, turnDone, withTurn, type Meeting,
 } from "./meetingrun.ts";
 
@@ -110,7 +110,7 @@ test("the secretary's prompts name the question, the room and the format she mus
   const m = base();
   assert.ok(roundPrompt(m, 1).includes('{"next": "finish"}') && roundPrompt(m, 1).includes("Kit, Bejo"));
   const mp = minutesPrompt(m, team);
-  assert.ok(mp.includes('"kind": "chain"') && mp.includes('"kind": "nothing"') && mp.includes("Between 1 and 6 steps"));
+  assert.ok(mp.includes('"kind": "chain"') && mp.includes('"kind": "nothing"') && mp.includes("between 1 and 8 steps") && mp.includes('"done_when"') && mp.includes('"then"') && mp.includes('"notes"'));
 });
 
 test("a meeting that was going when Kona closed is stopped, one that waits for the owner stays, and costs add up", () => {
@@ -125,19 +125,53 @@ test("a meeting that was going when Kona closed is stopped, one that waits for t
   assert.equal(Math.round(totalCost(m) * 100), 5);
 });
 
-test("the chairs: the chair and the people invited sit while the meeting goes on, nobody sits when it is over", () => {
+test("the chairs: the chair and the people invited sit until the meeting is finished, also when it waits or stopped; nobody sits when it is over", () => {
   const seats = { secretary: 10, backend: 3, security: 5, frontend: 2 };
   assert.deepEqual(seatedOf(setStatus(base(), "running"), seats), { secretary: 10, backend: 3, security: 5 });
+  for (const st of ["proposed", "more", "stopped", "minutes"] as const) assert.deepEqual(seatedOf(setStatus(base(), st), seats), { secretary: 10, backend: 3, security: 5 }, st);
   assert.deepEqual(seatedOf(setStatus(base(), "done"), seats), {});
   assert.deepEqual(seatedOf(undefined, seats), {});
 });
 
 test("a meeting is read back from its file, with the verdict and the answer to the chain; an old workflow record is not a meeting", () => {
   let m = setStatus(withTurn(base(), { round: 1, kind: "say", role: "backend", who: "Kit", text: "Hello.", cost: 0.01 }), "done", 9);
-  m = { ...m, agreed: "A", open: "B", verdict: { kind: "chain", title: "T", steps: [{ title: "S1", role: "backend", body: "do", handoff: "" }] }, chain: { state: "made", ids: ["T-0001"] } };
+  m = { ...m, agreed: "A", open: "B", verdict: { kind: "chain", title: "T", steps: [{ title: "S1", role: "backend", body: "do", handoff: "", done: "It works", then: [] }] }, notes: [{ title: "N", kind: "decision", topic: "", body: "b" }], notesSaved: ["n"], sessionIds: ["s1"], chain: { state: "made", ids: ["T-0001"] } };
   const back = readMeeting(JSON.parse(JSON.stringify(m)))!;
   assert.deepEqual([back.status, back.verdict, back.chain, back.turns.length, back.seats.length], ["done", m.verdict, m.chain, 1, 2]);
+  assert.deepEqual([back.notes, back.notesSaved, back.sessionIds], [m.notes, ["n"], ["s1"]]);
   assert.equal(readMeeting({ id: "run-20261101-101010-abcd", workflowId: "w", name: "x", status: "done", startedAt: 1, steps: [] }), null);
   assert.equal(readMeeting(null), null);
   assert.equal(readMeeting({ ...JSON.parse(JSON.stringify(m)), status: "weird" }), null);
+});
+
+test("the minutes: a chain can branch and join, a step may only point to a later one, a dropped step moves the numbers, and no 'then' at all means one after the other", () => {
+  const step = (title: string, role: string, then?: number[]) => ({ title, role, body: "b", done_when: "d", handoff: "h", ...(then ? { then } : {}) });
+  const branch = readMinutes(JSON.stringify({ agreed: "", open: "", verdict: { kind: "chain", title: "t", steps: [step("A", "backend", [2, 3]), step("B", "frontend", [4]), step("C", "security", [4, 1, 9]), step("D", "backend", [])] } }), IDS, "secretary")!;
+  assert.equal(branch.verdict.kind, "chain");
+  if (branch.verdict.kind !== "chain") return;
+  assert.deepEqual(branch.verdict.steps.map((x) => x.then), [[1, 2], [3], [3], []]);
+  assert.equal(branch.verdict.steps[0].done, "d");
+  assert.equal(branch.verdict.steps[3].handoff, "");
+  // the second step is the secretary's, so it is dropped and "then: [3]" of the first now means the second kept step
+  const dropped = readMinutes(JSON.stringify({ agreed: "", open: "", verdict: { kind: "chain", title: "t", steps: [step("A", "backend", [3]), step("Me", "secretary", [3]), step("C", "frontend", [])] } }), IDS, "secretary")!;
+  if (dropped.verdict.kind !== "chain") throw new Error("not a chain");
+  assert.deepEqual(dropped.verdict.steps.map((x) => x.then), [[1], []]);
+  const plain = readMinutes(JSON.stringify({ agreed: "", open: "", verdict: { kind: "chain", title: "t", steps: [step("A", "backend"), step("B", "frontend"), step("C", "security")] } }), IDS, "secretary")!;
+  if (plain.verdict.kind !== "chain") throw new Error("not a chain");
+  assert.deepEqual(plain.verdict.steps.map((x) => x.then), [[1], [2], []]);
+});
+
+test("the minutes: notes are kept for the team, at most three, each with a title and a text, an unknown kind is a note", () => {
+  const mins = (notes: unknown) => readMinutes(JSON.stringify({ agreed: "a", open: "", verdict: { kind: "nothing", why: "w" }, notes }), IDS, "secretary")!;
+  assert.deepEqual(mins(undefined).notes, []);
+  const r = mins([{ title: "Use the queue", kind: "decision", topic: "Imports", body: "We use the queue. See [[imports]]." }, { title: "", body: "no title" }, { title: "No body" }, { title: "Odd", kind: "weird", body: "x" }, { title: "C", body: "c" }, { title: "D", body: "d" }]);
+  assert.deepEqual(r.notes.map((n) => [n.title, n.kind, n.topic]), [["Use the queue", "decision", "Imports"], ["Odd", "note", ""], ["C", "note", ""]]);
+});
+
+test("the chain's ticket text says what the ticket waits for and who it hands on to", () => {
+  const m = base();
+  const step = { title: "B", role: "backend", body: "Do B.", handoff: "The API shape.", done: "", then: [2, 3] };
+  const text = chainDescription(m, step, 1, 4, [{ title: "C", who: "Nokka" }, { title: "D", who: "Bejo" }], [{ id: "T-0001", title: "A" }]);
+  assert.ok(text.includes("starts when T-0001 (A) is in Review or Done") || text.includes("It starts when T-0001 (A) is in Review or Done"));
+  assert.ok(text.includes("hand over to Nokka (C) and Bejo (D): The API shape."));
 });

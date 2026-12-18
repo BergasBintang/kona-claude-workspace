@@ -469,12 +469,13 @@ async fn worktree_merge(projects: State<'_, Projects>, project_id: String, path:
 
 /// Remove a copy's folder (and its branch when that is safe). `discard` throws away changes and unmerged commits.
 #[tauri::command]
-async fn worktree_remove(projects: State<'_, Projects>, project_id: String, path: String, discard: bool) -> Result<worktrees::Report, String> {
+async fn worktree_remove(app: AppHandle, projects: State<'_, Projects>, project_id: String, path: String, discard: bool) -> Result<worktrees::Report, String> {
     let folder = project_path(&projects, &project_id)?;
     tauri::async_runtime::spawn_blocking(move || {
         let tix = tickets::list(&tickets::dir(&folder));
         let t = tix.iter().find(|t| !t.worktree.is_empty() && worktrees::norm(&t.worktree) == worktrees::norm(&path)).cloned();
-        let report = worktrees::remove(&folder, &path, discard)?;
+        use tauri::Emitter;
+        let report = worktrees::remove_with(&folder, &path, discard, &|steps| { let _ = app.emit("worktree-remove-progress", steps); })?;
         if let Some(t) = t {
             // the ticket no longer has a copy; a later session may make a new one
             if report.cleared { let _ = tickets::clear_worktree(&tickets::dir(&folder), &t.id, &report.message); }
@@ -503,15 +504,17 @@ fn leftover_ignore(tracker: State<'_, std::sync::Arc<leftovers::Tracker>>, key: 
 
 /// Size of Claude's scratch folder for each of these sessions.
 #[tauri::command]
-async fn session_temp(session_ids: Vec<String>) -> Result<Vec<leftovers::TempInfo>, String> {
-    tauri::async_runtime::spawn_blocking(move || leftovers::temp_for(&session_ids)).await.map_err(|e| e.to_string())
+async fn session_temp(app: AppHandle, session_ids: Vec<String>) -> Result<Vec<leftovers::TempInfo>, String> {
+    let base = kona_base(&app).ok();
+    tauri::async_runtime::spawn_blocking(move || leftovers::temp_for(base.as_deref(), &session_ids)).await.map_err(|e| e.to_string())
 }
 
 /// Delete a finished session's scratch folder (the screen has asked the owner first).
 #[tauri::command]
-async fn session_temp_clean(tracker: State<'_, std::sync::Arc<leftovers::Tracker>>, session_id: String) -> Result<String, String> {
+async fn session_temp_clean(app: AppHandle, tracker: State<'_, std::sync::Arc<leftovers::Tracker>>, session_id: String) -> Result<String, String> {
     let t = tracker.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || leftovers::clean_temp(&t, &session_id)).await.map_err(|e| e.to_string())?
+    let base = kona_base(&app).ok();
+    tauri::async_runtime::spawn_blocking(move || leftovers::clean_temp(base.as_deref(), &t, &session_id)).await.map_err(|e| e.to_string())?
 }
 
 /// The notes of a project's brain: its own notes and Claude's memory for the project (read only).
@@ -528,6 +531,13 @@ fn brain_save(projects: State<'_, Projects>, project_id: String, id: String, tex
     let saved = brain::save(&p, &id, &text)?;
     brain::regenerate_indexes(&p);
     Ok(saved)
+}
+
+/// Write a note that a meeting's minutes proposed (the owner pressed Save). Returns its id.
+#[tauri::command]
+fn meeting_save_note(projects: State<'_, Projects>, project_id: String, title: String, kind: String, topic: String, body: String, session: String, role: String) -> Result<String, String> {
+    let p = project_path(&projects, &project_id)?;
+    mcp::save_meeting_note(&p, &title, &kind, &topic, &body, &session, &role)
 }
 
 #[tauri::command]
@@ -1322,7 +1332,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![close_ack, close_now, relocate_project, move_project, plan_move, cancel_move, erase_old_folder, carry_claude_settings, cost_hours, read_skill_files, save_skill_folder, default_role_kit, apply_default_tree, check_claude, save_tool, delete_tool, read_skill, write_skill, delete_skill, start_session, send_message, answer_permission, interrupt_session, stop_session, list_projects, add_project, remove_project, set_project_group, set_project_sessions, rename_project, cost_rows, set_project_account, get_settings, set_settings, backup_now, list_backups, delete_backup, earlier_sessions, ssh_list, ssh_save, ssh_remove, ssh_fingerprints, ssh_key_state, session_transcript, write_note_with_haiku, office_say, mockup_ticket_draft, note_check, link_suggest, brain_load, brain_save, brain_delete, brain_wanted, brain_wanted_add, brain_wanted_remove, leftovers, leftover_stop, leftover_ignore, session_temp, session_temp_clean, worktree_status, worktree_overview, worktree_merge, worktree_remove, list_tickets, create_ticket, update_ticket, remove_ticket, get_persona, save_persona, persona_prompt, default_persona, list_tools, check_tools, project_hints, list_roles, save_role, reset_role, skill_catalog, computer_skills, import_skill, skill_folder, role_kits, save_role_kit, worker_overrides, save_worker_override, mcp_catalog, mcp_status_save, mcp_set_on, mcp_set_roles, mcp_remove, mcp_keep, mcp_latest, mcp_update, mcp_uninstall, run_list, run_save, run_delete, office_map_load, office_map_save, office_map_reset, list_accounts, add_account, rename_account, remove_account, account_status, sign_in_account, list_dir, git_marks, read_file, mock_base, mock_cards, mock_files, project_claim, project_release, projects_taken, live_base, live_status, live_start, live_stop, live_data, live_delete_data, live_accounts, journey_markers, journey_check, brain_chat, mock_page_text, terminal::term_open, terminal::term_write, terminal::term_resize, terminal::term_close, terminal::term_close_all, terminal::term_buttons_load, terminal::term_buttons_save])
+        .invoke_handler(tauri::generate_handler![meeting_save_note, close_ack, close_now, relocate_project, move_project, plan_move, cancel_move, erase_old_folder, carry_claude_settings, cost_hours, read_skill_files, save_skill_folder, default_role_kit, apply_default_tree, check_claude, save_tool, delete_tool, read_skill, write_skill, delete_skill, start_session, send_message, answer_permission, interrupt_session, stop_session, list_projects, add_project, remove_project, set_project_group, set_project_sessions, rename_project, cost_rows, set_project_account, get_settings, set_settings, backup_now, list_backups, delete_backup, earlier_sessions, ssh_list, ssh_save, ssh_remove, ssh_fingerprints, ssh_key_state, session_transcript, write_note_with_haiku, office_say, mockup_ticket_draft, note_check, link_suggest, brain_load, brain_save, brain_delete, brain_wanted, brain_wanted_add, brain_wanted_remove, leftovers, leftover_stop, leftover_ignore, session_temp, session_temp_clean, worktree_status, worktree_overview, worktree_merge, worktree_remove, list_tickets, create_ticket, update_ticket, remove_ticket, get_persona, save_persona, persona_prompt, default_persona, list_tools, check_tools, project_hints, list_roles, save_role, reset_role, skill_catalog, computer_skills, import_skill, skill_folder, role_kits, save_role_kit, worker_overrides, save_worker_override, mcp_catalog, mcp_status_save, mcp_set_on, mcp_set_roles, mcp_remove, mcp_keep, mcp_latest, mcp_update, mcp_uninstall, run_list, run_save, run_delete, office_map_load, office_map_save, office_map_reset, list_accounts, add_account, rename_account, remove_account, account_status, sign_in_account, list_dir, git_marks, read_file, mock_base, mock_cards, mock_files, project_claim, project_release, projects_taken, live_base, live_status, live_start, live_stop, live_data, live_delete_data, live_accounts, journey_markers, journey_check, brain_chat, mock_page_text, terminal::term_open, terminal::term_write, terminal::term_resize, terminal::term_close, terminal::term_close_all, terminal::term_buttons_load, terminal::term_buttons_save])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         // a Live mockup's program never outlives Kona
