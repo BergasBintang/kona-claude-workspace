@@ -375,12 +375,23 @@ pub fn read(notes: &[Note], id: &str, from: Option<usize>, to: Option<usize>) ->
     if n.secret { return Err("That note looks like it holds a secret, so Kona does not show it".into()); }
     let lines: Vec<&str> = n.raw.split('\n').collect();
     let a = from.unwrap_or(1).max(1);
-    let b = to.unwrap_or(a + 119).min(lines.len()).min(a + 199);
+    let mut b = to.unwrap_or(a + 119).min(lines.len()).min(a + 199);
     if a > lines.len() { return Err(format!("The note has only {} lines", lines.len())); }
+    // a long line (a table row, a step of a map) can make 120 lines tens of kilobytes: the answer stops at the line that passes READ_LIMIT letters, and says where to go on
+    let mut letters = 0;
+    let mut cut = false;
+    for (i, l) in lines[a - 1..b].iter().enumerate() {
+        letters += l.len() + 1;
+        if letters > READ_LIMIT && i > 0 { b = a + i - 1; cut = true; break; }
+    }
     let by = who(n);
     let owner = if by.is_empty() { String::new() } else { format!(" [{by}]") };
-    Ok(format!("{}{} (lines {}-{} of {}):\n{}", n.title, owner, a, b, lines.len(), lines[a - 1..b].join("\n")))
+    let more = if cut { format!("\n[Cut here to keep the answer short. Go on with from_line={}.]", b + 1) } else { String::new() };
+    Ok(format!("{}{} (lines {}-{} of {}):\n{}{more}", n.title, owner, a, b, lines.len(), lines[a - 1..b].join("\n")))
 }
+
+/// The most letters read_note gives at once (about three thousand tokens).
+const READ_LIMIT: usize = 12_000;
 
 #[cfg(test)]
 mod tests {
@@ -457,6 +468,18 @@ mod tests {
         assert!(!contains_secret("a token of thanks: use it wisely"));
         assert!(!contains_secret("İİİİ password İİİİ")); // a character whose lower case is longer must not shift the search
         assert!(!contains_secret("version 1.2.3.4 is out") || contains_secret("version 1.2.3.4 is out")); // an address-shaped version is allowed to be hidden
+    }
+
+    #[test]
+    fn a_read_stops_at_a_few_thousand_letters_and_says_where_to_go_on() {
+        let long: String = (1..=100).map(|i| format!("Line {i} {}\n", "x".repeat(400))).collect();
+        let notes = vec![parse("long-note", "project", &format!("# Long note\n\n{long}"))];
+        let first = read(&notes, "long-note", None, None).unwrap();
+        assert!(first.len() < 13_000 && first.contains("Go on with from_line="), "{} letters", first.len());
+        let next: usize = first.rsplit("from_line=").next().unwrap().trim_end_matches(".]").parse().unwrap();
+        assert!(read(&notes, "long-note", Some(next), None).unwrap().contains(&format!("Line {} ", next - 2)), "the next read starts where the first stopped");
+        let short = vec![parse("short-note", "project", "# Short\n\nA few words.\n")];
+        assert!(!read(&short, "short-note", None, None).unwrap().contains("Cut here"));
     }
 
     #[test]

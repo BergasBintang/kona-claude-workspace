@@ -9,7 +9,7 @@ The journey is the path a person takes through the product, written once, in one
 
 ## Before you write
 
-1. **Look first.** Search the brain for a note of kind journey. If there is one, read it and change it; do not start again. If the owner's notes describe the path in several places, read them all, and write down where they disagree instead of choosing.
+1. **Look first.** Search the brain for a note of kind journey. If there is one, look at its map with `journey_steps` (one line for each step; `read_note` leaves the map out because it is long) and change it with `journey_change`; do not start again, and never write the whole map again with `save_note` (it is refused). If the owner's notes describe the path in several places, read them all, and write down where they disagree instead of choosing.
 2. **Learn the format.** Read the starter note `kona-journey` with `read_note`. Open `templates/journey.md` for a note to start from.
 3. **Read the product, not your memory of it.** List the routes and the pages of the project, and the cards in `.kona/mockups`. List the tickets with `list_tickets` to see what is built. Do not run the project's server, and never use real people's data.
 
@@ -21,7 +21,7 @@ The journey is the path a person takes through the product, written once, in one
 4. **Every step says where it leads.** Put the choice on a branch (`correct`, `wrong`). Mark where a path starts and where it ends.
 5. **Be honest about the status.** `built` only when you saw the page or the code. A guess is `not-built`. Write `updated` only for a step you checked against the product today. Never invent a step: when you are not sure it exists, leave it out and say so in your answer.
 6. **Name what decides each step:** its mockup (the folder in Mockups, and the page when needed), its tickets, and the notes that explain it.
-7. **Keep the block compact:** one step on each line, no blank lines. `save_note` takes at most 60 KB, and a long journey must still fit in one note.
+7. **Keep the block compact:** one step on each line, no blank lines. A first save with `save_note` takes at most 60 KB; after that the map grows through `journey_change`, a few steps at a time, so write a first version of the main path and add the rest step by step.
 
 ## Check it before you save
 

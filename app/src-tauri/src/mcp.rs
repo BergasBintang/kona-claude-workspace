@@ -4,7 +4,7 @@
 // Because the server is started for one known session, "who raised this ticket" is exact: it is the session id and role given here.
 // The server only touches that project's ticket files, through tickets.rs, and an agent can never move a ticket to Done or remove one.
 use crate::tickets::{self, NewTicket, Patch, Ticket};
-use crate::{brain, brain_search};
+use crate::{brain, brain_search, journey_tools};
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -126,7 +126,11 @@ fn replace_section(body: &str, heading: &str, text: &str, append: bool) -> Resul
 }
 
 /// Write a note into the project's brain on behalf of a session. A note of the owner's, or one Kona wrote, is never changed here; a note this tool wrote before can be rewritten.
-fn save_note(ctx: &Ctx, a: &Value) -> Result<String, String> {
+fn save_note(ctx: &Ctx, a: &Value) -> Result<String, String> { save_note_with(ctx, a, false) }
+
+/// `by_journey_tool` is true only for journey_change, which has made the map itself: the size limit of a text a session writes does not apply to a map Kona rebuilt, and the guard that keeps a
+/// session from rewriting the map through save_note is not needed.
+fn save_note_with(ctx: &Ctx, a: &Value, by_journey_tool: bool) -> Result<String, String> {
     let mut title = text_of(a, "title").unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ");
     let body = text_of(a, "body").unwrap_or_default();
     let section = text_of(a, "section").map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
@@ -134,7 +138,7 @@ fn save_note(ctx: &Ctx, a: &Value) -> Result<String, String> {
     if title.is_empty() && section.is_none() { return Err("Give the note a title".into()); }
     if body.trim().is_empty() { return Err("The note has no text".into()); }
     if body.trim_start().starts_with("---") { return Err("Do not write front matter (the lines between ---). Kona adds it. Send only the text of the note.".into()); }
-    if body.len() > 60 * 1024 { return Err("That note is longer than 60 KB. Split it into notes that link to each other with [[their-id]].".into()); }
+    if body.len() > 60 * 1024 && !by_journey_tool { return Err("That note is longer than 60 KB. Split it into notes that link to each other with [[their-id]].".into()); }
     if brain_search::contains_secret(&body) || brain_search::contains_secret(&title) {
         return Err("That text looks like it holds a secret (a key, a token or a password). Leave it out and say where it is kept instead.".into());
     }
@@ -210,6 +214,15 @@ fn save_note(ctx: &Ctx, a: &Value) -> Result<String, String> {
         text.push_str(body.trim());
     }
     text.push('\n');
+    // The map of a journey note is changed one step at a time with journey_change. Writing it again here cost tens of thousands of tokens for one small change (decision 131), and a
+    // rule in a prompt did not stop it, so the tool refuses it. A map that is not valid JSON may still be rewritten, so a broken one can be mended.
+    if !by_journey_tool {
+        if let Some(was) = old.as_deref().and_then(|o| crate::mock::journey_block(o).ok()).filter(|b| serde_json::from_str::<Value>(b).is_ok()) {
+            if crate::mock::journey_block(&text).ok().as_deref() != Some(was.as_str()) {
+                return Err("That would change the map (the journey block) of this note. Do not write the map again with save_note: a rewrite of it costs a large part of the owner's plan. Look at the steps with journey_steps and change them with journey_change (add, replace or patch a step, or remove one). save_note still changes the words around the map: use section for a part that does not hold the map, or append to add to the end of the part that does.".into());
+            }
+        }
+    }
     let n = brain::save(&ctx.project, &id, &text)?;
     for from in &linked_from { link_back(&ctx.project, from, &id); }
     brain::regenerate_indexes(&ctx.project); // the list of every note by topic, when the project has one
@@ -278,6 +291,66 @@ fn list_notes(ctx: &Ctx, a: &Value) -> String {
     out.extend(rows.into_iter().take(80).map(|(d, id, k, t, topic, by)| if topic.is_empty() { format!("{id} [{k}] {d} {t} <{by}>") } else { format!("{id} [{k}] {d} {t} ({topic}) <{by}>") }));
     if total > 80 { out.push(format!("... and {} older notes. Ask for one topic with list_notes topic=\"...\", or use search_brain to look for one.", total - 80)); }
     out.join("\n")
+}
+
+/// The id of the journey note to work on: the one named, or the project's only note of kind journey.
+fn journey_note_id(ctx: &Ctx, a: &Value) -> Result<String, String> {
+    let all: Vec<String> = brain_search::load_notes(&ctx.project).into_iter().filter(|n| n.layer == "project" && !n.generated)
+        .filter(|n| brain_search::front_matter(&n.raw).0.get("kind").map(String::as_str) == Some("journey")).map(|n| n.id).collect();
+    match (text_of(a, "note").map(|s| slug(&s)).filter(|s| !s.is_empty()), all.len()) {
+        (Some(n), _) if all.contains(&n) => Ok(n),
+        (Some(n), _) => Err(format!("There is no journey note called {n}. The project's journey notes: {}.", if all.is_empty() { "none".to_string() } else { all.join(", ") })),
+        (None, 1) => Ok(all[0].clone()),
+        (None, 0) => Err("This project has no journey note yet. Write one with save_note (kind journey), in the format of the starter note kona-journey.".into()),
+        (None, _) => Err(format!("This project has several journey notes ({}). Say which with note.", all.join(", "))),
+    }
+}
+
+/// The text of a note's file and the part of it that is the map, as (whole text, start, end), with the line ends of the file made plain.
+fn journey_text(ctx: &Ctx, id: &str) -> Result<(String, usize, usize), String> {
+    let text = std::fs::read_to_string(brain::dir(&ctx.project).join(format!("{id}.md"))).map_err(|_| format!("There is no note called {id}"))?.replace('\r', "");
+    let (a, b) = journey_tools::block_span(&text)?;
+    Ok((text, a, b))
+}
+
+/// The steps of the journey, one line each, or some steps in full. Read only. This is how a session looks at the map: read_note hides it, because it is long.
+fn journey_steps(ctx: &Ctx, a: &Value) -> Result<String, String> {
+    let id = journey_note_id(ctx, a)?;
+    let (text, from, to) = journey_text(ctx, &id)?;
+    let map = journey_tools::parse(&text[from..to])?;
+    let ids: Vec<String> = match a.get("id") {
+        Some(Value::String(s)) => s.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect(),
+        Some(Value::Array(v)) => v.iter().filter_map(Value::as_str).map(str::to_string).collect(),
+        _ => vec![],
+    };
+    let s = |k: &str| text_of(a, k);
+    let said = journey_tools::describe(&map, &ids, s("layer").as_deref(), s("lane").as_deref(), s("status").as_deref(), s("find").as_deref())?;
+    Ok(if ids.is_empty() { format!("Journey note {id}.\n{said}") } else { said })
+}
+
+/// Add, replace, patch or remove steps of the journey, or set its lanes, users, layers or title, and save the note. Only what is named is touched, and the words around the map stay as they are.
+fn journey_change(ctx: &Ctx, a: &Value) -> Result<String, String> {
+    let id = journey_note_id(ctx, a)?;
+    let (text, from, to) = journey_text(ctx, &id)?;
+    let (meta, _) = split_note(&text);
+    let mut map = journey_tools::parse(&text[from..to])?;
+    let mut ch = journey_tools::Change::default();
+    if let Some(v) = a.get("steps") { ch.steps = v.as_array().ok_or("steps is a list of whole steps")?.clone(); }
+    ch.after = text_of(a, "after").filter(|s| !s.trim().is_empty());
+    if let Some(v) = a.get("patch") {
+        for (k, f) in v.as_object().ok_or("patch is an object: the step id, then the fields to set")? {
+            ch.patch.push((k.clone(), f.as_object().ok_or_else(|| format!("patch: the fields of {k} are an object"))?.clone()));
+        }
+    }
+    if let Some(v) = a.get("remove") { ch.remove = v.as_array().ok_or("remove is a list of step ids")?.iter().filter_map(Value::as_str).map(str::to_string).collect(); }
+    if let Some(v) = a.get("set") { for (k, x) in v.as_object().ok_or("set is an object: title, lanes, users or layers")? { ch.set.push((k.clone(), x.clone())); } }
+    if ch.steps.is_empty() && ch.patch.is_empty() && ch.remove.is_empty() && ch.set.is_empty() { return Err("Nothing to change. Give steps, patch, remove or set.".into()); }
+    let said = journey_tools::apply(&mut map, &ch)?;
+    let body = format!("{}{}{}", &text[..from], map.write() + "\n", &text[to..]);
+    let (_, body) = split_note(&body);
+    let title = meta.iter().find(|(k, _)| k == "title").map(|(_, v)| v.clone()).unwrap_or_else(|| id.clone());
+    save_note_with(ctx, &json!({"id": id, "title": title, "kind": "journey", "body": body}), true)?;
+    Ok(format!("Saved the change in journey note {id}. {said}"))
 }
 
 fn arg(args: &[String], name: &str) -> String {
@@ -408,6 +481,22 @@ fn tools() -> Value {
          "inputSchema": {"type": "object", "properties": {"query": {"type": "string", "description": "The question or the words to look for."}}, "required": ["query"]}},
         {"name": "read_note", "description": "Read some lines of one note of the brain, by the note id and line numbers that search_brain gave.",
          "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}, "from_line": {"type": "integer"}, "to_line": {"type": "integer"}}, "required": ["id"]}},
+        {"name": "journey_steps", "description": "Look at the map of the project's journey note (the note of kind journey). Without id it gives one line for each step (id, name, lane and layer, status, the day it was last checked), with a count and the lanes, layers and kinds of user at the top; narrow it with layer, lane, status or find. With id it gives those steps in full. read_note does not show the map because it is long: use this, and use journey_change to change it.",
+         "inputSchema": {"type": "object", "properties": {
+            "id": {"type": "string", "description": "One step id, or several separated by commas: give those steps in full. Optional."},
+            "layer": {"type": "string", "description": "Only the steps of this layer. Optional."},
+            "lane": {"type": "string", "description": "Only the steps of this lane. Optional."},
+            "status": {"type": "string", "enum": ["built", "in-progress", "not-built"], "description": "Only the steps with this status. Optional."},
+            "find": {"type": "string", "description": "Only the steps whose id or name has these letters in it. Optional."},
+            "note": {"type": "string", "description": "The id of the journey note, only when the project has more than one. Optional."}}}},
+        {"name": "journey_change", "description": "Change the map of the project's journey note, and save it. Add or replace whole steps (steps), change some fields of a step that exists (patch), remove steps (remove), or set the title, lanes, users or layers (set). Only what you name is touched, the words around the map stay, and Kona stamps the ticket on the note. Never write the map again with save_note: that is refused, and it costs far more. The answer lists a step that now leads to a step that does not exist, a lane, layer or kind of user the map does not list, and a screen with no mockup.",
+         "inputSchema": {"type": "object", "properties": {
+            "steps": {"type": "array", "items": {"type": "object"}, "description": "Whole steps, in the format of the starter note kona-journey. A step whose id is new is added (at the end, or after the step named in after); one whose id exists is replaced. Each has at least an id, a name and a lane."},
+            "after": {"type": "string", "description": "The id of the step the new steps go after. Optional."},
+            "patch": {"type": "object", "description": "Fields to change in steps that exist, by step id: {\"sign-in\": {\"status\": \"built\", \"updated\": \"2026-12-20\", \"tickets\": [\"T-0012\"]}}. A field set to null is removed. Give the whole value of a field (a whole tickets list), not a part."},
+            "remove": {"type": "array", "items": {"type": "string"}, "description": "Ids of the steps to remove. Steps that still lead to one are listed in the answer."},
+            "set": {"type": "object", "description": "Whole new values for title, lanes, users or layers. Optional."},
+            "note": {"type": "string", "description": "The id of the journey note, only when the project has more than one. Optional."}}}},
         {"name": "list_notes", "description": "List the notes of this project's brain that belong to the project (not Claude's memory or Kona's starter notes), newest first, one line each: id, kind, date, title and, in brackets, its topic. When the notes name topics, the first line lists the topics with how many notes each has: this is the map of the brain, so look there first and then ask for one topic. Use it to see what is already written before you add a note.",
          "inputSchema": {"type": "object", "properties": {
             "kind": {"type": "string", "enum": ["decision", "topic", "open", "note", "journey", "session"], "description": "Only notes of this kind. Optional."},
@@ -416,7 +505,7 @@ fn tools() -> Value {
          "inputSchema": {"type": "object", "properties": {
             "title": {"type": "string", "description": "What the note is about, in 3 to 10 words."},
             "body": {"type": "string", "description": "The text of the note in markdown, without front matter."},
-            "kind": {"type": "string", "enum": ["decision", "topic", "open", "note", "journey"], "description": "decision: something decided, with the reason. topic: how something works or what was found. open: work still to do. journey: the map of what a person does in the product, in the format of the starter note kona-journey (the project has one at most). note: anything else. Default note."},
+            "kind": {"type": "string", "enum": ["decision", "topic", "open", "note", "journey"], "description": "decision: something decided, with the reason. topic: how something works or what was found. open: work still to do. journey: the map of what a person does in the product, in the format of the starter note kona-journey (the project has one at most; once it exists, change its map with journey_change, not with save_note). note: anything else. Default note."},
             "id": {"type": "string", "description": "Lower-case letters, digits and dashes. Optional: made from the title when left out."},
             "topic": {"type": "string", "description": "What the note is about, in one to four words. Use one of the topics list_notes shows on its first line when one fits, so the note lands with the others of its topic; a new topic only when none fits. Optional: a note saved again keeps its topic."},
             "new_topic": {"type": "boolean", "description": "Only for a new note that Kona held back as the same topic as an existing note: true says it is really another topic."},
@@ -528,8 +617,17 @@ fn call(ctx: &Ctx, name: &str, a: &Value) -> Result<String, String> {
         }
         "list_notes" => Ok(list_notes(ctx, a)),
         "save_note" => save_note(ctx, a),
+        "journey_steps" => journey_steps(ctx, a),
+        "journey_change" => journey_change(ctx, a),
         "read_note" => {
-            let notes = brain_search::load_notes(&ctx.project);
+            let mut notes = brain_search::load_notes(&ctx.project);
+            // the map of a journey note is long and is read with journey_steps; a line of words stands where it is, so read_note of the note stays a few hundred words
+            for n in notes.iter_mut().filter(|n| n.layer == "project" && Some(n.id.as_str()) == text_of(a, "id").as_deref()) {
+                if let Ok((from, to)) = journey_tools::block_span(&n.raw) {
+                    let steps = journey_tools::parse(&n.raw[from..to]).map(|m| m.steps.len().to_string()).unwrap_or_else(|_| "an unreadable number of".into());
+                    n.raw = format!("{}[The map of the journey: {steps} steps, {} KB. Look at it with journey_steps and change it with journey_change. It is not shown here.]\n{}", &n.raw[..from], (to - from) / 1024, &n.raw[to..]);
+                }
+            }
             let n = |k: &str| a.get(k).and_then(Value::as_u64).map(|v| v as usize);
             brain_search::read(&notes, &text_of(a, "id").unwrap_or_default(), n("from_line"), n("to_line"))
         }
@@ -758,12 +856,71 @@ mod tests {
         assert!(list_notes(&c, &json!({"kind": "decision"})).starts_with("The project's brain has no notes"));
         // the block is found in what was saved, the way the screen and the Mockups server find it
         assert!(crate::mock::journey_block(&text).unwrap().contains("\"id\": \"a\""));
-        // saved again from another ticket: the kind stays and both tickets are listed
+        // saved again from another ticket with journey_change: the kind stays and both tickets are listed
         c.ticket = "T-0008".into();
-        save_note(&c, &json!({"title": "The journey of the product", "id": "the-journey-of-the-product", "kind": "journey", "body": body.replace("\"A\"", "\"B\"")})).unwrap();
+        let said = journey_change(&c, &json!({"patch": {"a": {"name": "B"}}})).unwrap();
+        assert!(said.contains("changed a"), "{said}");
         let later = note(&c, "the-journey-of-the-product");
-        assert!(later.contains("\nkind: journey\n") && later.contains("\ntickets: T-0007, T-0008\n") && later.contains("\"name\": \"B\""), "{later}");
+        assert!(later.contains("\nkind: journey\n") && later.contains("\ntickets: T-0007, T-0008\n") && later.contains("\"name\": \"B\"") && later.contains("The path a person takes."), "{later}");
         assert!(save_note(&c, &json!({"title": "x", "kind": "plan", "body": "y"})).unwrap_err().contains("journey"), "an unknown kind names the allowed ones");
+    }
+
+    fn big_journey(c: &Ctx) {
+        let steps: Vec<String> = (0..120).map(|i| format!("{{ \"id\": \"s{i}\", \"name\": \"Step number {i} of the map\", \"lane\": \"app\", \"layer\": \"main\", \"next\": [{{ \"to\": \"s{}\" }}], \"status\": \"built\", \"updated\": \"2026-12-01\", \"tickets\": [\"T-0001\"], \"notes\": [\"a note about the step\"] }}", (i + 1) % 120)).collect();
+        let body = format!("The map.\n\n## Steps\n\n```journey\n{{\n  \"title\": \"Big\",\n  \"lanes\": [ {{ \"id\": \"app\", \"name\": \"App\" }} ],\n  \"layers\": [ {{ \"id\": \"main\", \"name\": \"Main\" }} ],\n  \"steps\": [\n    {}\n  ]\n}}\n```\n\n## Open points\n\n- none yet", steps.join(",\n    "));
+        assert!(body.len() > 20_000);
+        save_note(c, &json!({"title": "Big journey", "id": "big-journey", "kind": "journey", "body": body})).unwrap();
+    }
+
+    #[test]
+    fn a_session_changes_one_step_of_a_big_map_without_reading_or_writing_the_rest() {
+        let mut c = ctx("journeychange");
+        c.ticket = "T-0009".into();
+        big_journey(&c);
+        let before = note(&c, "big-journey");
+        // looking at the map: a line for each step, then one step in full
+        let list = journey_steps(&c, &json!({})).unwrap();
+        assert!(list.contains("120 steps (120 built") && list.contains("s7 | Step number 7 of the map | app/main | built | 2026-12-01"), "{list}");
+        assert!(list.len() < 9_000, "the list of 120 steps is {} letters", list.len());
+        assert!(journey_steps(&c, &json!({"find": "number 11"})).unwrap().contains("s110 |"));
+        assert!(journey_steps(&c, &json!({"id": "s3"})).unwrap().starts_with("{ \"id\": \"s3\""));
+        // read_note leaves the map out
+        let read = call(&c, "read_note", &json!({"id": "big-journey"})).unwrap();
+        assert!(read.contains("The map of the journey: 120 steps") && !read.contains("Step number 5 of the map") && read.contains("## Open points"), "{read}");
+        // a change: only that step differs, and what was around the map is kept
+        let said = call(&c, "journey_change", &json!({"patch": {"s5": {"status": "in-progress", "updated": "2026-12-20"}}, "steps": [{"id": "new-one", "name": "Brand new", "lane": "app", "layer": "main", "next": [{"to": "nowhere"}]}], "after": "s5"})).unwrap();
+        assert!(said.contains("changed s5, added new-one") && said.contains("new-one leads to nowhere"), "{said}");
+        let after = note(&c, "big-journey");
+        assert!(after.contains("\"id\": \"new-one\"") && after.contains("\"status\": \"in-progress\"") && after.contains("\nticket: T-0009\n"), "{after}");
+        assert!(after.contains("The map.\n\n## Steps\n\n```journey\n") && after.contains("## Open points\n\n- none yet"));
+        let (b, a) = (journey_steps(&c, &json!({"id": "s6"})).unwrap(), before.contains("\"id\": \"s6\""));
+        assert!(a && b.contains("Step number 6"));
+        let m = journey_tools::parse(&crate::mock::journey_block(&after).unwrap()).unwrap();
+        assert_eq!(m.steps.len(), 121);
+        assert_eq!(m.ids()[6], "new-one");
+        // the untouched steps are the same text as before
+        assert!(before.contains(&m.steps[0].1) && before.contains(&m.steps[100].1));
+        // the map is not rewritten through save_note, but its words are
+        let rewrite = save_note(&c, &json!({"id": "big-journey", "section": "Steps", "body": "```journey\n{\"steps\": []}\n```"})).unwrap_err();
+        assert!(rewrite.contains("journey_change"), "{rewrite}");
+        save_note(&c, &json!({"id": "big-journey", "section": "Open points", "body": "- a new point"})).unwrap();
+        save_note(&c, &json!({"id": "big-journey", "section": "Steps", "append": true, "body": "A line under the map."})).unwrap();
+        assert!(note(&c, "big-journey").contains("- a new point") && note(&c, "big-journey").contains("A line under the map."));
+        // a mistake in a step stops the change and nothing is written
+        let stuck = note(&c, "big-journey");
+        assert!(journey_change(&c, &json!({"steps": [{"id": "x", "name": "no lane"}]})).is_err());
+        assert_eq!(note(&c, "big-journey"), stuck);
+        assert!(journey_change(&c, &json!({})).unwrap_err().contains("Nothing to change"));
+    }
+
+    #[test]
+    fn a_broken_map_can_still_be_rewritten_and_a_project_with_no_journey_note_is_told_so() {
+        let c = ctx("journeybroken");
+        assert!(journey_steps(&c, &json!({})).unwrap_err().contains("no journey note yet"));
+        save_note(&c, &json!({"title": "Journey", "id": "journey", "kind": "journey", "body": "Words.\n\n```journey\n{\"steps\": [\n```"})).unwrap();
+        assert!(journey_steps(&c, &json!({})).is_err());
+        save_note(&c, &json!({"title": "Journey", "id": "journey", "kind": "journey", "body": "Words.\n\n```journey\n{\"steps\": [{\"id\": \"a\", \"name\": \"A\", \"lane\": \"app\"}]}\n```"})).unwrap();
+        assert!(journey_steps(&c, &json!({})).unwrap().contains("1 steps"));
     }
 
     #[test]

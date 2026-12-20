@@ -10,6 +10,7 @@ mod crossmove;
 mod files;
 mod job;
 mod journey_scan;
+mod journey_tools;
 mod kibby;
 mod leftovers;
 mod lock;

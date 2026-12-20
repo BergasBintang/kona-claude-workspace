@@ -9,7 +9,7 @@ A journey is the path a person takes through a product, written once, in one not
 
 ## Where it is saved
 
-- It is a project note whose front matter says `kind: journey`. Save it with the `save_note` tool, with the kind journey, like any other note. Keep the block compact, one step on each line, because a note saved that way holds at most 60 KB.
+- It is a project note whose front matter says `kind: journey`. Save it with the `save_note` tool, with the kind journey, like any other note. Keep the block compact, one step on each line. The first save holds at most 60 KB; after that the map grows with `journey_change`, a few steps at a time.
 - The map itself is one block between a line that starts with three backticks and the word `journey`, and a line of three backticks. A journey note holds exactly one such block, and any plain words around it.
 - Kona reads the block and checks it. A mistake is reported in plain words, with the step it is about. It never stops Kona from opening the note.
 
@@ -33,7 +33,7 @@ These are checked by script, without any model: a step that leads to a step that
 
 ## Keeping it current
 
-- A ticket that changes a step, a screen, a field or an error updates this note in the same ticket, saved with `save_note`, which stamps the ticket on the note. If nothing in the journey changes, write the line `Journey: no change` in the ticket's Done when.
+- A ticket that changes a step, a screen, a field or an error updates this note in the same ticket. Look at the map with `journey_steps` (one line for each step, or some steps in full) and change it with `journey_change` (add or replace a whole step, `patch` some fields of a step, `remove` a step, or `set` the title, lanes, users or layers). Kona stamps the ticket on the note and lists a step that now leads nowhere. The whole map is never read or written in one go: it is long. If nothing in the journey changes, write the line `Journey: no change` in the ticket's Done when.
 - Kona draws the note on the Journey page of the Brain. A step whose ticket is finished, but whose journey was not saved under it and does not say no change, is marked. A mockup that changed after the step was last checked is only a hint.
 - Each file that makes a page or a modal of a step carries one comment with the step's id, written by the worker inside the ticket (Kona never writes into your files): `kona-step: sign-in`, in any kind of comment. Kona searches the project for that text. A marker the map does not know is drawn as a draft step, Not confirmed. A built screen with no marker is marked No page found. A marker says only that a page exists; where the person goes next stays written in the map.
 

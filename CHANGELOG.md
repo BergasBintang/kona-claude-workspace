@@ -2,6 +2,15 @@
 
 Newest first. How versions are named: `docs/VERSIONING.md`.
 
+## 0.63.0, 2026-12-21
+
+A long journey no longer eats your plan: workers look at it and change it one step at a time. The Project page of Settings has a new layout, and its "Saved" notice is a toast.
+
+- **The journey is read and changed a step at a time.** Two new tools for the people on your team: `journey_steps` gives one line for each step (with how many steps each lane and layer holds), or some steps in full; `journey_change` adds, replaces, patches or removes steps and saves the note, leaving every other step and every word around the map as it was. It also tells the worker about a step that now leads nowhere, an unknown lane, layer or kind of user, and a screen with no mockup. On a real project the journey note was 97 KB, and in one project's saved conversations workers had saved it 48 times and read it 53 times (about 550,000 tokens). The same change now moves a few hundred letters. Tried in a real conversation with a Haiku worker on a throwaway project.
+- **A note is read in smaller pieces.** `read_note` shows a journey's map as one line, and any note stops at about 3,000 tokens with the line to go on from. `save_note` refuses to write a journey's map again (a broken map can still be mended); the worker is pointed to `journey_change`.
+- **Settings, Project has a new layout.** The project comes first as a card (its name, group, folder, Show in Explorer and Move to another folder); Account, Sessions at once and Name and group sit side by side (two columns in a narrower window, one in a small one); Remove has its own row.
+- **"Saved" is a toast.** The line at the top of the Project page is gone; the notice shows at the bottom right like every other notice.
+
 ## 0.62.0, 2026-12-18
 
 A meeting can now make a whole set of tickets and leave notes, its people stay at the table until it is finished, and a session's temporary files go to a folder Kona chooses.

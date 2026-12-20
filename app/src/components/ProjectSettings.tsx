@@ -11,7 +11,7 @@ import { sizeWord } from "../lib/movesteps";
 import { Confirm } from "./Confirm";
 import { Help } from "./Help";
 import { Select } from "./pick";
-import { useErrorToast } from "../lib/toast";
+import { toastOk, useErrorToast } from "../lib/toast";
 
 const DEFAULT = "default";
 
@@ -22,7 +22,6 @@ export function ProjectSettings({ project, accounts, groups, runningHere, onProj
   const [fallback, setFallback] = useState(2); // the default number of sessions (Settings on the welcome page)
   const [name, setName] = useState(project.name);
   const [group, setGroup] = useState(project.group ?? "");
-  const [saved, setSaved] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   useErrorToast(error);
   const [drop, setDrop] = useState(false);
@@ -36,11 +35,10 @@ export function ProjectSettings({ project, accounts, groups, runningHere, onProj
   useEffect(() => {
     accounts.forEach((a) => { accountStatusCached(a.id).then((r) => setStatus((s) => ({ ...s, [a.id]: r }))).catch(() => setStatus((s) => ({ ...s, [a.id]: { logged_in: false } }))); });
   }, [accounts]);
-  useEffect(() => { if (!saved) return; const t = setTimeout(() => setSaved(null), 4000); return () => clearTimeout(t); }, [saved]);
 
   const save = async (what: string, go: () => Promise<Project>) => {
     setError(null);
-    try { onProject(await go()); setSaved(what); } catch (e) { setError(String(e)); }
+    try { onProject(await go()); toastOk(`Saved. ${what}`); } catch (e) { setError(String(e)); }
   };
   const signedIn = useMemo(() => accounts.filter((a) => status[a.id]?.logged_in), [accounts, status]);
   const mine = accounts.find((a) => a.id === project.account) ?? null;
@@ -83,12 +81,23 @@ export function ProjectSettings({ project, accounts, groups, runningHere, onProj
 
   return (
     <main className="@container flex min-w-0 flex-1 flex-col overflow-y-auto">
-      <div className="flex w-full max-w-[1200px] flex-col gap-8 px-8 pt-8 pb-10">
-        <div role="status" aria-live="polite" className="min-h-5 empty:hidden">
-          {saved && <span className="flex items-center gap-2 text-[14px] leading-5 text-text-secondary"><Glyph state="done" size={16} />Saved. {saved}</span>}
-        </div>
+      <div className="flex w-full max-w-[1600px] flex-col gap-8 px-8 pt-8 pb-10">
+        <section className="px-card flex flex-wrap items-center justify-between gap-x-8 gap-y-3 p-2" aria-label="Folder">
+          <div className="flex min-w-0 flex-col gap-1">
+            <span className="truncate text-[24px] leading-8 font-bold">{project.name}</span>
+            <span className="flex min-w-0 flex-wrap items-center gap-x-3 text-[14px] leading-5 text-text-secondary">
+              {project.group && <span className="font-bold">{project.group}</span>}
+              <span className="min-w-0 truncate font-mono text-[13px]" title={project.folder}>{project.folder}</span>
+            </span>
+            {project.missing && <span role="status" className="flex items-center gap-2 text-[14px] leading-5 font-bold text-state-left"><Glyph state="left" size={16} />Folder not found</span>}
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            {!project.missing && <Button variant="quiet" small onClick={() => void revealItemInDir(project.folder)}>Show in Explorer</Button>}
+            <Button variant="quiet" small disabled={runningHere > 0 || counting} title={runningHere > 0 ? "Stop the sessions of this project first" : undefined} onClick={() => void move()}>{project.missing ? "Find it again" : counting ? "Counting the files…" : "Move to another folder…"}</Button>
+          </div>
+        </section>
 
-        <div className="grid grid-cols-1 items-start gap-x-16 gap-y-8 @3xl:grid-cols-2">
+        <div className="grid grid-cols-1 items-start gap-x-16 gap-y-8 @2xl:grid-cols-2 @6xl:grid-cols-3">
         <section className="flex flex-col gap-3" aria-label="Account">
           <div className="flex items-center gap-2.5"><h2 className={h2}>Account</h2><Help title="Account"><p className="m-0">Every session in this project runs on this Claude login and spends its plan.</p><p className="m-0">The accounts themselves (adding one, signing in) are in Settings on the welcome page.</p></Help></div>
           <div className="max-w-[420px]">
@@ -136,21 +145,12 @@ export function ProjectSettings({ project, accounts, groups, runningHere, onProj
           </div>
         </section>
 
-        <section className="flex flex-col gap-3" aria-label="Folder">
-          <div className="flex items-center gap-2.5"><h2 className={h2}>Folder</h2></div>
-          <div className="flex flex-wrap items-center gap-3">
-            <span className="min-w-0 truncate font-mono text-[13px] leading-5 text-text-secondary" title={project.folder}>{project.folder}</span>
-            {!project.missing && <Button variant="quiet" small onClick={() => void revealItemInDir(project.folder)}>Show in Explorer</Button>}
-            <Button variant="quiet" small disabled={runningHere > 0 || counting} title={runningHere > 0 ? "Stop the sessions of this project first" : undefined} onClick={() => void move()}>{project.missing ? "Find it again" : counting ? "Counting the files…" : "Move to another folder…"}</Button>
-          </div>
-          {project.missing && <span role="status" className="flex items-center gap-2 text-[14px] leading-5 font-bold text-state-left"><Glyph state="left" size={16} />Folder not found</span>}
-        </section>
 
         </div>
 
-        <section className="flex flex-col gap-3" aria-label="Remove">
+        <section className="flex items-center gap-5 border-t-2 border-line-subtle pt-6" aria-label="Remove">
           <h2 className={h2}>Remove</h2>
-          <div><Button variant="danger" small onClick={() => setDrop(true)}>Remove from Kona…</Button></div>
+          <Button variant="danger" small onClick={() => setDrop(true)}>Remove from Kona…</Button>
         </section>
       </div>
 
