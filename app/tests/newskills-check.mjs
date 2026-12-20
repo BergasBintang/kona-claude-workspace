@@ -28,7 +28,7 @@ const toWelcome = async () => {
   await wait(800);
 };
 const enter = async () => {
-  await c.ev(`(() => { const card = [...document.querySelectorAll('button')].filter((b) => b.textContent.trim() === 'Open').find((b) => { let e = b; for (let i = 0; i < 6 && e; i++, e = e.parentElement) if (e.textContent.includes(${JSON.stringify(NAME)}) && !e.textContent.includes('Birch') && !e.textContent.includes('Nimbus')) return true; return false; }); card?.click(); return true; })()`);
+  await c.ev(`(() => { const card = [...document.querySelectorAll('button')].filter((b) => b.textContent.trim() === 'Open').find((b) => { let e = b; for (let i = 0; i < 6 && e; i++, e = e.parentElement) if (e.textContent.includes(${JSON.stringify(NAME)}) && [...e.querySelectorAll('button')].filter((x) => x.textContent.trim() === 'Open').length === 1) return true; return false; }); card?.click(); return true; })()`);
   return c.waitFor(`document.querySelectorAll('[aria-label^="Open "]').length >= 10`, 15000, 200);
 };
 const openPerson = (name) => c.ev(`(async () => { const el = document.querySelector('[aria-label=' + JSON.stringify('Open ' + ${JSON.stringify(name)}) + ']'); if (!el) return false; el.click(); await new Promise((r) => setTimeout(r, 700)); return !!document.querySelector('section[data-sheet]'); })()`);

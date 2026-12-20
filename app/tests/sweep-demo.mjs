@@ -31,7 +31,7 @@ try {
   await c.ev(`(() => { const b = [...document.querySelectorAll('header button')].find((x) => x.textContent.trim() === 'Kona'); if (b) b.click(); return true; })()`);
   await wait(800);
   ok("the welcome page shows the demo project", await c.waitFor(`document.body.innerText.includes(${JSON.stringify(NAME)})`, 8000, 200));
-  const opened = await c.ev(`(() => { const card = [...document.querySelectorAll('button')].filter((b) => b.textContent.trim() === 'Open').find((b) => { let e = b; for (let i = 0; i < 6 && e; i++, e = e.parentElement) if (e.textContent.includes(${JSON.stringify(NAME)}) && !e.textContent.includes('Birch') && !e.textContent.includes('Nimbus')) return true; return false; }); if (!card) return false; card.click(); return true; })()`);
+  const opened = await c.ev(`(() => { const card = [...document.querySelectorAll('button')].filter((b) => b.textContent.trim() === 'Open').find((b) => { let e = b; for (let i = 0; i < 6 && e; i++, e = e.parentElement) if (e.textContent.includes(${JSON.stringify(NAME)}) && [...e.querySelectorAll('button')].filter((x) => x.textContent.trim() === 'Open').length === 1) return true; return false; }); if (!card) return false; card.click(); return true; })()`);
   ok("the demo project opens", opened && await c.waitFor(`document.querySelectorAll('[aria-label^="Open "]').length >= 10`, 15000, 200));
 
   // 1. the Board: two pages in the top bar, and the Flow page
