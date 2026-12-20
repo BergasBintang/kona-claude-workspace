@@ -17,6 +17,7 @@ import { busyOf } from "./lib/pagebusy";
 import { Confirm } from "./components/Confirm";
 import { finishedByProject, officeLooks, looksSignature, waitingByProject } from "./lib/office";
 import { Hello, WelcomeBar } from "./components/Hello";
+import { ReleaseNotes } from "./components/ReleaseNotes";
 import { AddProject } from "./components/AddProject";
 import { PERSON_TABS, PersonSheet, type PersonTab } from "./components/PersonSheet";
 import type { Attached } from "./components/Chat";
@@ -77,7 +78,7 @@ export default function App() {
   const [place, setPlace] = useState<Place>("office"); // the page open in the sheet over the office; "office" means no page
   const sheetGuard = useRef<Guard | null>(null); // the open sheet, which asks before anything that would throw away unsaved text
   const [greeted, setGreeted] = useState(false); // the welcome page comes first on every launch
-  const [welcomeView, setWelcomeView] = useState<"home" | "add" | "settings">("home"); // what the welcome page shows: the projects, Add a project, or the settings of Kona
+  const [welcomeView, setWelcomeView] = useState<"home" | "add" | "settings" | "releases">("home"); // what the welcome page shows: the projects, Add a project, the settings of Kona, or the release notes
   // the account of a project, or null when it has none (or its account was removed): then nothing starts until the owner picks one on the welcome page
   const accountOf = (p: Project | null | undefined) => (p?.account && accounts.some((a) => a.id === p.account) ? p.account : null);
   const NO_ACCOUNT = "This project has no account yet. Click the Kona mark and choose one.";
@@ -556,15 +557,17 @@ export default function App() {
   if (!greeted) {
     return (
       <div className="relative flex h-full flex-col overflow-hidden">
-        {welcomeView !== "home" && <WelcomeBar onBack={() => setWelcomeView("home")} />}
+        {welcomeView !== "home" && welcomeView !== "releases" && <WelcomeBar onBack={() => setWelcomeView("home")} />}
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
           {welcomeView === "add"
             ? <AddProject first={projects.length === 0} accounts={accounts} groups={groupNames(projects)} onDone={added} onCancel={() => setWelcomeView("home")} onOpenAccounts={() => setWelcomeView("settings")} />
             : welcomeView === "settings"
               ? <GeneralSettings accounts={accounts} onAccounts={setAccounts} version={version} />
+              : welcomeView === "releases"
+              ? <ReleaseNotes version={version} onBack={() => setWelcomeView("home")} />
               : <Hello projects={projects} accounts={accounts} version={version} note={helloNote} waiting={waitingByProject(projects, state)} finished={finishedByProject(projects, state, seen)}
                   taken={taken} onOpen={(id) => void openProject(id)}
-                  onAdd={() => setWelcomeView("add")} onOpenSettings={() => setWelcomeView("settings")} onProjects={setProjects} />}
+                  onAdd={() => setWelcomeView("add")} onOpenSettings={() => setWelcomeView("settings")} onOpenReleases={() => setWelcomeView("releases")} onProjects={setProjects} />}
         </div>
         <UpdateCard running={state.order.filter((id) => state.sessions[id].run !== "ended").length} />
         <Toasts />

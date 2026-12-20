@@ -17,6 +17,7 @@ export default defineConfig(() => ({
   server: {
     port: 1420,
     strictPort: true,
+    fs: { allow: [".."] }, // the release notes page reads ../CHANGELOG.md
     host: host || false,
     hmr: host
       ? {

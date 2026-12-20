@@ -17,8 +17,8 @@ import { useErrorToast } from "../lib/toast";
 
 type Status = AccountStatus | "asking";
 
-export function Hello({ projects, accounts, version, note = null, waiting = {}, finished = {}, taken = [], onOpen, onAdd, onOpenSettings, onProjects }: {
-  /** the projects (by id) that another Kona window has open */ taken?: string[]; /** how many sessions of each project (by its id) are waiting for the owner */ waiting?: Record<string, number>; /** how many have finished a turn the owner has not seen yet */ finished?: Record<string, number>; version: string; note?: string | null; projects: Project[]; accounts: Account[]; onOpen: (id: string) => void; onAdd: () => void; onOpenSettings: () => void; onProjects: (next: Project[]) => void;
+export function Hello({ projects, accounts, version, note = null, waiting = {}, finished = {}, taken = [], onOpen, onAdd, onOpenSettings, onOpenReleases, onProjects }: {
+  /** the projects (by id) that another Kona window has open */ taken?: string[]; /** how many sessions of each project (by its id) are waiting for the owner */ waiting?: Record<string, number>; /** how many have finished a turn the owner has not seen yet */ finished?: Record<string, number>; version: string; note?: string | null; projects: Project[]; accounts: Account[]; onOpen: (id: string) => void; onAdd: () => void; onOpenSettings: () => void; /** the version in the footer opens the release notes */ onOpenReleases: () => void; onProjects: (next: Project[]) => void;
 }) {
   const [status, setStatus] = useState<Record<string, Status>>({});
   const [swapping, setSwapping] = useState<string | null>(null); // the project whose account is being changed
@@ -187,7 +187,7 @@ export function Hello({ projects, accounts, version, note = null, waiting = {}, 
       )}
 
       <div className="flex shrink-0 flex-wrap items-center justify-center gap-3 border-t-2 border-line-subtle px-8 py-3 text-[13px] leading-5 text-text-tertiary">
-        <span className="font-mono">{version ? `Kona v${version}` : "Kona"}</span>
+        {version ? <button type="button" onClick={onOpenReleases} title="Release notes" className="font-mono underline decoration-line-strong decoration-2 underline-offset-4 hover:text-text">Kona v{version}</button> : <span className="font-mono">Kona</span>}
         <Button variant="ghost" small disabled={busyUpdate} onClick={() => void checkForUpdate(true)}>{update.phase === "checking" ? "Checking…" : "Check for updates"}</Button>
         {update.phase === "current" && <span className="flex items-center gap-1.5"><Glyph state="done" size={16} /> This is the newest version.</span>}
         {update.phase === "available" && <span className="flex items-center gap-1.5 text-text-secondary"><Glyph state="waiting" size={16} /> Kona {update.version} is ready.</span>}

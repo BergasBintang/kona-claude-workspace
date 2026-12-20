@@ -2,11 +2,12 @@
 // the scratch files Claude keeps for each session. Kona only stops or deletes after the owner confirms, and shows exactly what first.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { ignoreLeftover, roleLabel, samePlace, sessionTemp, sessionTempClean, stopLeftover, type LeftoverItem, type LeftoverOverview, type Role, type TempInfo } from "../lib/api";
+import { ignoreLeftover, roleLabel, samePlace, sessionTempClean, stopLeftover, tempAll, tempCleanAll, type LeftoverItem, type LeftoverOverview, type Role, type TempInfo } from "../lib/api";
 import type { State } from "../lib/sessions";
-import { Button, Glyph } from "./ui";
+import { Button, Glyph, ago } from "./ui";
 import { Confirm } from "./Confirm";
 import { Help } from "./Help";
+import { toastOk } from "../lib/toast";
 
 const age = (s: number) => (s < 90 ? `${s} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${Math.round(s / 3600)} h`);
 const size = (b: number) => (b < 1024 ? `${b} bytes` : b < 1024 * 1024 ? `${(b / 1024).toFixed(0)} KB` : `${(b / 1024 / 1024).toFixed(1)} MB`);
@@ -36,15 +37,16 @@ export function Leftovers({ state, roles, overview, folder, onRefresh }: { state
   const [temps, setTemps] = useState<TempInfo[]>([]);
   const [stopping, setStopping] = useState<LeftoverItem | null>(null);
   const [cleaning, setCleaning] = useState<TempInfo | null>(null);
+  const [cleaningAll, setCleaningAll] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [showIgnored, setShowIgnored] = useState(false);
 
   const ids = useMemo(() => state.order.filter((id) => !folder || samePlace(state.sessions[id].folder, folder)), [state.order, state.sessions, folder]);
-  const loadTemps = useCallback(() => { if (ids.length) sessionTemp(ids).then(setTemps).catch(() => setTemps([])); else setTemps([]); }, [ids]);
+  // every scratch folder Kona made, also those of sessions from before Kona was closed and opened again; it is read again when a session in this window ends
+  const runKey = ids.map((id) => id + state.sessions[id].run).join();
+  const loadTemps = useCallback(() => { tempAll().then(setTemps).catch(() => setTemps([])); }, [runKey]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { loadTemps(); }, [loadTemps]);
-  useEffect(() => { if (!notice) return; const t = setTimeout(() => setNotice(null), 9000); return () => clearTimeout(t); }, [notice]);
 
   const who = (sid: string) => {
     const s = state.sessions[sid];
@@ -61,20 +63,25 @@ export function Leftovers({ state, roles, overview, folder, onRefresh }: { state
   const doStop = async () => {
     if (!stopping) return;
     setBusy(true); setError(null);
-    try { setNotice(await stopLeftover(stopping.key)); setStopping(null); onRefresh(); } catch (e) { setError(String(e)); } finally { setBusy(false); }
+    try { toastOk(await stopLeftover(stopping.key)); setStopping(null); onRefresh(); } catch (e) { setError(String(e)); } finally { setBusy(false); }
+  };
+  const doCleanAll = async () => {
+    setBusy(true); setError(null);
+    try { toastOk(await tempCleanAll()); setCleaningAll(false); loadTemps(); } catch (e) { setError(String(e)); } finally { setBusy(false); }
   };
   const doClean = async () => {
     if (!cleaning) return;
     setBusy(true); setError(null);
-    try { setNotice(await sessionTempClean(cleaning.session_id)); setCleaning(null); loadTemps(); } catch (e) { setError(String(e)); } finally { setBusy(false); }
+    try { toastOk(await sessionTempClean(cleaning.session_id)); setCleaning(null); loadTemps(); } catch (e) { setError(String(e)); } finally { setBusy(false); }
   };
 
   const bigTemps = temps.filter((t) => t.bytes > 0);
+  const finished = temps.filter((t) => !t.live);
+  const finishedBytes = finished.reduce((n, t) => n + t.bytes, 0), finishedFiles = finished.reduce((n, t) => n + t.files, 0);
   return (
     <main className="flex min-w-0 flex-1 flex-col overflow-y-auto">
       <div className="flex w-full flex-col gap-7 px-8 pt-8 pb-10">
         <div className="flex items-center gap-3"><h1 className="m-0 text-[30px] leading-[38px] font-bold">Leftovers</h1><Help title="Leftovers"><p className="m-0">Programs your sessions started (dev servers, watchers) and what is still running after a session ended.</p><p className="m-0">Kona only sees sessions it started itself, and when Kona closes it stops all of them.</p></Help></div>
-        {notice && <div role="status" className="flex items-start gap-2.5 border border-line-subtle bg-surface-2 px-4 py-3 text-[14px] leading-5"><Glyph state="done" size={16} /> {notice}</div>}
 
         <section className="flex flex-col gap-3" aria-label="Left behind">
           <h2 className="m-0 flex items-center gap-2.5 text-[17px] leading-6 font-bold"><Glyph state={left.length ? "left" : "done"} size={18} />{left.length ? `${left.length} left behind` : "Nothing left behind"}</h2>
@@ -95,15 +102,16 @@ export function Leftovers({ state, roles, overview, folder, onRefresh }: { state
         )}
 
         <section className="flex flex-col gap-3" aria-label="Scratch files">
-          <div className="flex items-center gap-3"><h2 className="m-0 text-[30px] leading-[38px] font-bold">Scratch files</h2><Help title="Scratch files"><p className="m-0">Claude keeps a folder of temporary files (and pasted pictures) for each session. Only finished sessions can be cleaned.</p></Help></div>
-          {bigTemps.length === 0 && <p className="m-0 text-[14px] leading-5 text-text-tertiary">No scratch files for the sessions open in this window.</p>}
+          <div className="flex items-center gap-3"><h2 className="m-0 text-[30px] leading-[38px] font-bold">Scratch files</h2><Help title="Scratch files"><p className="m-0">Claude keeps a folder of temporary files (and pasted pictures) for each session. Only finished sessions can be cleaned.</p><p className="m-0">The folders stay listed after Kona is closed and opened again, until you delete them. Nothing is deleted by itself.</p></Help>{finished.length > 0 && <Button variant="quiet" small className="ml-auto" onClick={() => { setCleaningAll(true); setError(null); }}>Delete all…</Button>}</div>
+          {bigTemps.length === 0 && <p className="m-0 text-[14px] leading-5 text-text-tertiary">No scratch files.</p>}
           {bigTemps.map((t) => {
-            const live = state.sessions[t.session_id]?.run !== "ended";
+            const live = t.live;
+            const known = !!state.sessions[t.session_id];
             return (
               <div key={t.session_id} className="flex items-center justify-between gap-4 border border-line-subtle bg-surface-1 p-4">
                 <div className="flex min-w-0 flex-col gap-1">
-                  <span className="truncate font-bold">{who(t.session_id)}</span>
-                  <span className="text-[13px] leading-5 text-text-secondary">{size(t.bytes)} in {t.files}{t.partial ? "+" : ""} {t.files === 1 ? "file" : "files"}{live ? " · session still open" : ""}</span>
+                  <span className="truncate font-bold">{known ? who(t.session_id) : "An earlier session"}</span>
+                  <span className="text-[13px] leading-5 text-text-secondary">{size(t.bytes)} in {t.files}{t.partial ? "+" : ""} {t.files === 1 ? "file" : "files"}{t.modified > 0 ? ` · last used ${ago(t.modified)} ago` : ""}{live ? " · session still open" : ""}</span>
                   <span className="truncate font-mono text-[12px] leading-5 text-text-tertiary" title={t.path}>{t.path}</span>
                 </div>
                 <div className="flex shrink-0 gap-2">
@@ -123,6 +131,12 @@ export function Leftovers({ state, roles, overview, folder, onRefresh }: { state
           {stopping.ports.length > 0 && <p className="m-0">It is listening on {stopping.ports.map((p) => `port ${p}`).join(", ")}. Anything using it will lose the connection.</p>}
           <p className="m-0">Kona also stops anything this program started. Unsaved work in it is lost.</p>
           {!stopping.left_behind && <p className="m-0 font-bold text-state-waiting">The session is still open and may be using it.</p>}
+        </Confirm>
+      )}
+      {cleaningAll && (
+        <Confirm title="Delete all scratch files?" confirmLabel="Delete all" danger busy={busy} error={error} onConfirm={doCleanAll} onCancel={() => setCleaningAll(false)}>
+          <p className="m-0">{size(finishedBytes)} in {finishedFiles} {finishedFiles === 1 ? "file" : "files"}, in {finished.length} {finished.length === 1 ? "folder" : "folders"}, from sessions that have ended.</p>
+          <p className="m-0">A session that is still running keeps its folder. Only folders inside Kona's own scratch area are deleted. Your projects are not touched.</p>
         </Confirm>
       )}
       {cleaning && (

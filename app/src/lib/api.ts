@@ -50,7 +50,7 @@ export type LeftoverItem = {
   pid: number; key: string; name: string; cmd: string; ports: number[]; session_id: string; first_seen: string; age_secs: number; left_behind: boolean; ignored: boolean;
 };
 export type LeftoverOverview = { items: LeftoverItem[]; sessions: { id: string; ended: boolean; running: number; left_behind: number }[] };
-export type TempInfo = { session_id: string; path: string; bytes: number; files: number; partial: boolean };
+export type TempInfo = { session_id: string; path: string; bytes: number; files: number; partial: boolean; modified: number; live: boolean };
 export type BrainNote = { id: string; layer: string; text: string; path: string; mtime: number; readonly: boolean };
 export type BrainData = { notes: BrainNote[]; memory_dir: string | null };
 export type Wanted = { question: string; count: number; first: string; last: string };
@@ -125,6 +125,8 @@ export const stopLeftover = (key: string) => invoke<string>("leftover_stop", { k
 export const ignoreLeftover = (key: string) => invoke<void>("leftover_ignore", { key });
 export const sessionTemp = (sessionIds: string[]) => invoke<TempInfo[]>("session_temp", { sessionIds });
 export const sessionTempClean = (sessionId: string) => invoke<string>("session_temp_clean", { sessionId });
+export const tempAll = () => invoke<TempInfo[]>("temp_all");
+export const tempCleanAll = () => invoke<string>("temp_clean_all");
 export const loadBrain = (projectId: string) => invoke<BrainData>("brain_load", { projectId });
 export const saveNote = (projectId: string, id: string, text: string) => invoke<BrainNote>("brain_save", { projectId, id, text });
 /** Write a note that a meeting proposed; resolves with its id (a taken id gets a number after it). */

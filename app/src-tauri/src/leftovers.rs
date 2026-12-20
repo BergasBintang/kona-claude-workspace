@@ -255,6 +255,14 @@ pub struct TempInfo {
     pub files: u64,
     /// the walk stopped early because the folder is huge
     pub partial: bool,
+    /// when the folder was last written to, in milliseconds since 1970 (0 when unknown)
+    pub modified: u64,
+    /// the session that owns it is running in this program
+    pub live: bool,
+}
+
+fn modified_ms(d: &Path) -> u64 {
+    d.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
 fn claude_temp_root() -> PathBuf {
@@ -301,12 +309,49 @@ pub fn temp_for(base: Option<&Path>, session_ids: &[String]) -> Vec<TempInfo> {
     session_ids.iter().filter_map(|id| {
         let d = find_session_dir(base, id)?;
         let (bytes, files, partial) = measure(&d);
-        Some(TempInfo { session_id: id.clone(), path: d.to_string_lossy().to_string(), bytes, files, partial })
+        Some(TempInfo { session_id: id.clone(), path: d.to_string_lossy().to_string(), bytes, files, partial, modified: modified_ms(&d), live: false })
     }).collect()
+}
+
+/// Every scratch folder Kona made for a session, also those of sessions that ended before Kona was closed and opened again, the newest first. A folder whose name is not a
+/// session id is not listed and never touched.
+pub fn all_temp(base: &Path, tracker: &Tracker) -> Vec<TempInfo> {
+    let Ok(rd) = std::fs::read_dir(base.join("tmp")) else { return vec![] };
+    let mut v: Vec<TempInfo> = rd.filter_map(Result::ok).filter(|e| e.path().is_dir()).filter_map(|e| {
+        let id = e.file_name().to_string_lossy().to_string();
+        if !is_session_id(&id) { return None; }
+        let (bytes, files, partial) = measure(&e.path());
+        Some(TempInfo { live: tracker.is_live(&id), session_id: id, path: e.path().to_string_lossy().to_string(), bytes, files, partial, modified: modified_ms(&e.path()) })
+    }).collect();
+    v.sort_by(|a, b| b.modified.cmp(&a.modified));
+    v.truncate(500);
+    v
+}
+
+/// Delete the scratch folders of every session that is not running. The ones of a running session stay.
+pub fn clean_all_temp(base: &Path, tracker: &Tracker) -> Result<String, String> {
+    let (mut folders, mut files, mut bytes, mut kept, mut failed) = (0u64, 0u64, 0u64, 0u64, 0u64);
+    for t in all_temp(base, tracker) {
+        if t.live { kept += 1; continue; }
+        match remove_session_dir(Some(base), tracker, &t.session_id) {
+            Ok((f, b)) => { folders += 1; files += f; bytes += b; }
+            Err(_) => failed += 1,
+        }
+    }
+    let mut said = format!("Deleted {files} files ({} KB) from {folders} {}.", bytes / 1024, if folders == 1 { "folder" } else { "folders" });
+    if kept > 0 { said.push_str(&format!(" {kept} still in use by a running session {}.", if kept == 1 { "was kept" } else { "were kept" })); }
+    if failed > 0 { said.push_str(&format!(" {failed} could not be deleted (a program may be using files in {}).", if failed == 1 { "it" } else { "them" })); }
+    Ok(said)
 }
 
 /// Delete one finished session's scratch folder. Refused while that session runs, and for anything outside `%TEMP%\claude`.
 pub fn clean_temp(base: Option<&Path>, tracker: &Tracker, session_id: &str) -> Result<String, String> {
+    let (files, bytes) = remove_session_dir(base, tracker, session_id)?;
+    Ok(format!("Deleted {files} files ({} KB).", bytes / 1024))
+}
+
+/// The one place a scratch folder is deleted. Returns (files, bytes).
+fn remove_session_dir(base: Option<&Path>, tracker: &Tracker, session_id: &str) -> Result<(u64, u64), String> {
     if tracker.is_live(session_id) {
         return Err("That session is still running".into());
     }
@@ -319,7 +364,7 @@ pub fn clean_temp(base: Option<&Path>, tracker: &Tracker, session_id: &str) -> R
     }
     let (bytes, files, _) = measure(&real);
     std::fs::remove_dir_all(&real).map_err(|e| format!("Could not delete it: {e}"))?;
-    Ok(format!("Deleted {files} files ({} KB).", bytes / 1024))
+    Ok((files, bytes))
 }
 
 #[cfg(test)]
@@ -350,6 +395,70 @@ mod tmp_tests {
         assert!(clean_temp(Some(&b), &t, ID).unwrap().contains("Deleted 2 files"));
         assert!(!d.exists() && b.join("tmp").exists(), "the session's folder goes, Kona's tmp area stays");
         assert!(clean_temp(Some(&b), &t, ID).is_err(), "a second clean has nothing to delete");
+        let _ = std::fs::remove_dir_all(&b);
+    }
+
+    #[test]
+    fn every_scratch_folder_is_listed_after_a_restart_and_all_the_finished_ones_can_be_cleaned_at_once() {
+        let b = base("all");
+        let t = Tracker::new(&b);
+        let (a, c) = ("1b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0", "2b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0");
+        for id in [ID, a, c] {
+            std::fs::create_dir_all(session_tmp(&b, id)).unwrap();
+            std::fs::write(session_tmp(&b, id).join("x.txt"), "hello").unwrap();
+        }
+        std::fs::create_dir_all(b.join("tmp").join("not-a-session")).unwrap();
+        std::fs::write(b.join("tmp").join("loose-file.txt"), "x").unwrap();
+        let all = all_temp(&b, &t);
+        assert_eq!(all.len(), 3, "only folders named like a session id are listed");
+        assert!(all.iter().all(|x| !x.live && x.files == 1 && x.modified > 0));
+        let said = clean_all_temp(&b, &t).unwrap();
+        assert!(said.starts_with("Deleted 3 files (0 KB) from 3 folders."), "{said}");
+        assert!(all_temp(&b, &t).is_empty());
+        assert!(b.join("tmp").join("not-a-session").exists() && b.join("tmp").join("loose-file.txt").exists(), "what is not a session folder is left alone");
+        assert!(clean_all_temp(&b, &t).unwrap().starts_with("Deleted 0 files (0 KB) from 0 folders."));
+        let _ = std::fs::remove_dir_all(&b);
+    }
+
+    #[test]
+    fn a_running_sessions_folder_is_listed_as_in_use_and_kept_by_delete_all() {
+        let b = base("live");
+        let t = Tracker::new(&b);
+        let (run, done) = (ID, "2b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0");
+        for id in [run, done] {
+            std::fs::create_dir_all(session_tmp(&b, id)).unwrap();
+            std::fs::write(session_tmp(&b, id).join("x.txt"), "hello").unwrap();
+        }
+        t.register(run, 4_000_000_000);
+        let all = all_temp(&b, &t);
+        assert!(all.iter().find(|x| x.session_id == run).unwrap().live && !all.iter().find(|x| x.session_id == done).unwrap().live);
+        let said = clean_all_temp(&b, &t).unwrap();
+        assert!(said.starts_with("Deleted 1 files (0 KB) from 1 folder.") && said.contains("1 still in use by a running session was kept"), "{said}");
+        assert!(session_tmp(&b, run).exists() && !session_tmp(&b, done).exists(), "the running session keeps its folder");
+        assert!(clean_temp(Some(&b), &t, run).is_err(), "one folder of a running session is refused too");
+        let _ = std::fs::remove_dir_all(&b);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_with_a_file_in_use_is_told_about_and_the_other_folders_still_go() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let b = base("inuse");
+        let t = Tracker::new(&b);
+        let other = "2b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0";
+        for id in [ID, other] {
+            std::fs::create_dir_all(session_tmp(&b, id)).unwrap();
+            std::fs::write(session_tmp(&b, id).join("x.txt"), "hello").unwrap();
+        }
+        // a program holds the file with no sharing, the way a dev server holds its log
+        let held = std::fs::OpenOptions::new().read(true).write(true).share_mode(0).open(session_tmp(&b, ID).join("x.txt")).unwrap();
+        let said = clean_all_temp(&b, &t).unwrap();
+        assert!(said.contains("1 could not be deleted (a program may be using files in it)"), "{said}");
+        assert!(session_tmp(&b, ID).exists() && !session_tmp(&b, other).exists(), "the folder that is in use stays, the other goes");
+        assert!(clean_temp(Some(&b), &t, ID).unwrap_err().starts_with("Could not delete it"));
+        drop(held);
+        assert!(clean_all_temp(&b, &t).unwrap().contains("from 1 folder"), "once the program lets go, the folder goes");
+        assert!(!session_tmp(&b, ID).exists());
         let _ = std::fs::remove_dir_all(&b);
     }
 
