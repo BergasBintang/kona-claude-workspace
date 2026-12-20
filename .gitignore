@@ -41,3 +41,8 @@ art/out/views/
 
 # test pictures made by art/joint-sheet.mjs
 art/out/joints-v*.png
+
+# tests written against the owner's own products (client names, demo logins, local paths): kept on this PC only
+app/tests/lms-live.mjs
+app/tests/marketing-live.mjs
+app/tests/products-live.mjs

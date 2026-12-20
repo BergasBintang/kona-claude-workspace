@@ -12,7 +12,7 @@ People read screens in a hurry. Every word should help them do the next thing.
 - **Say it from their side.** "You have no tickets yet", not "Query returned 0 results".
 - **Errors** say what happened, whether anything was lost, and what to do. Never blame the person. "Could not save: the connection dropped. Your text is still here. Try again." Never a bare code.
 - **Empty states** say what will be here and give the first step.
-- **Confirmations** name the thing and what is lost: "Delete Nimbus? Its 12 tickets are removed too. This cannot be undone." Not "Are you sure?"
+- **Confirmations** name the thing and what is lost: "Delete Garden planner? Its 12 tickets are removed too. This cannot be undone." Not "Are you sure?"
 - **Cut.** Remove "please", "successfully", "simply", "in order to". No label that repeats the heading above it.
 - **No jokes in errors.** No exclamation marks in a failure.
 - **Sentence case,** not Title Case, unless the project does otherwise.
