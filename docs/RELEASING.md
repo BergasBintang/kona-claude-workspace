@@ -4,7 +4,7 @@ Installed copies of Kona look for a new version by themselves. This is how a ver
 
 ## How an update works
 
-1. A few seconds after Kona starts (if Settings, Updates is on, and there is a connection), it downloads one small file: `https://github.com/BergasBintang/kona-space/releases/latest/download/latest.json`. It sends nothing about the person. Offline or any failure: it says nothing.
+1. A few seconds after Kona starts (if Settings, Updates is on, and there is a connection), it downloads one small file: `https://github.com/BergasBintang/kona-claude-workspace/releases/latest/download/latest.json`. It sends nothing about the person. Offline or any failure: it says nothing.
 2. If `latest.json` names a newer version, Kona shows a card: "Kona x.y.z is ready", with **Update and restart** and **Later**. Nothing starts without a yes. If sessions are running the card says they will be closed.
 3. On yes it downloads the installer named in the file, checks its signature against the public key built into Kona (`tauri.conf.json`, `plugins.updater.pubkey`), runs the installer (a progress window, no questions) and starts Kona again.
 4. A file that is not signed by the Kona key is refused, so a changed `latest.json` or a replaced installer cannot install anything.

@@ -92,7 +92,7 @@ fn clean_repo(value: &str) -> Result<String, String> {
     let mut it = v.split('/');
     let (a, b, c) = (it.next().unwrap_or(""), it.next().unwrap_or(""), it.next());
     let ok = c.is_none() && [a, b].iter().all(|p| !p.is_empty() && p.len() <= 100 && p.chars().all(|ch| ch.is_ascii_alphanumeric() || "._-".contains(ch)));
-    if !ok { return Err("A GitHub repo looks like owner/name, for example BergasBintang/kona-space".into()); }
+    if !ok { return Err("A GitHub repo looks like owner/name, for example Owner/repo-name".into()); }
     Ok(v.to_string())
 }
 

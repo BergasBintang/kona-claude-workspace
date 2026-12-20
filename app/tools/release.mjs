@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 
 const APP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ROOT = path.resolve(APP, '..');
-const REPO = 'BergasBintang/kona-space';
+const REPO = 'BergasBintang/kona-claude-workspace';
 const version = JSON.parse(fs.readFileSync(path.join(APP, 'package.json'), 'utf8')).version;
 const keyPath = process.env.KONA_SIGNING_KEY ?? path.join(os.homedir(), '.kona-signing', 'kona-updater.key');
 if (!fs.existsSync(keyPath)) {

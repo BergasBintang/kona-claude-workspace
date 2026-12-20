@@ -7,7 +7,7 @@
 **A desktop workspace for [Claude Code](https://claude.com/claude-code).**<br>
 Give each Claude session a job and a name, watch them work in a small pixel-art office, and keep tickets, notes and costs in one window.
 
-[![Version](https://img.shields.io/badge/version-0.56.0-1f6f5e)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.63.0-1f6f5e)](CHANGELOG.md)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-4a4036)](#install)
 [![Built with](https://img.shields.io/badge/built%20with-Tauri%202%20%C2%B7%20Rust%20%C2%B7%20React-c9a14a)](app/)
 [![License](https://img.shields.io/badge/license-MIT-1f6f5e)](LICENSE)
@@ -82,7 +82,7 @@ You need:
 - **[Claude Code](https://claude.com/claude-code)**, installed and working. Kona starts the real `claude` program, one per session, and shows what it streams. It never replaces it.
 - A Claude account to sign in with (the welcome page walks you through it).
 
-Then download `Kona_<version>_x64-setup.exe` from the [latest release](https://github.com/BergasBintang/kona-space/releases/latest) and run it. It is about 3 MB and installs for the current user only, with no administrator rights.
+Then download `Kona_<version>_x64-setup.exe` from the [latest release](https://github.com/BergasBintang/kona-claude-workspace/releases/latest) and run it. It is about 3 MB and installs for the current user only, with no administrator rights.
 
 Installed copies check for a newer version a few seconds after start (one small request to GitHub; nothing about you is sent), ask you, and on a yes download and install a signed installer. You can turn this off in Settings. How a version is published: [docs/RELEASING.md](docs/RELEASING.md).
 

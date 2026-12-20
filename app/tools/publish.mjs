@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 
 const APP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ROOT = path.resolve(APP, '..');
-const REPO = 'BergasBintang/kona-space';
+const REPO = 'BergasBintang/kona-claude-workspace';
 const version = JSON.parse(fs.readFileSync(path.join(APP, 'package.json'), 'utf8')).version;
 const tag = `v${version}`;
 const dir = path.join(APP, 'src-tauri', 'target', 'release', 'bundle', 'nsis');

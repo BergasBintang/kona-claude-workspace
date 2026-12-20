@@ -42,7 +42,7 @@
   ,"plugins": {
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDNEMDVERjU2QzUyRjZERkEKUldUNmJTL0ZWdDhGUFlpbHF3NlMzWkh3bHRLQlByQnFib25mdUFGaUxLR1huZnJqZm1HclIrK1kK",
-      "endpoints": ["https://github.com/BergasBintang/kona-space/releases/latest/download/latest.json"],
+      "endpoints": ["https://github.com/BergasBintang/kona-claude-workspace/releases/latest/download/latest.json"],
       "windows": { "installMode": "passive" }
     }
   }
