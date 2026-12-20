@@ -35,3 +35,11 @@ Notes:
 - Turning on "release immutability" in the repository settings stops a published release's files from being changed afterwards. It is a good idea for this.
 - Only Windows (x64) is published.
 - An installed copy older than the first release that contains the updater (0.19.0) has no update check and must be reinstalled once by hand.
+
+## Copies installed before the repository changed its name
+
+Until version 0.63.0 the program looked for updates at the old name of this repository, `BergasBintang/kona-space`. A copy of 0.63.0 or older keeps asking that address, so the address has to go on answering, or those copies never learn that a newer version exists (they say nothing and stay where they are).
+
+So a small repository with that old name stays public. It holds a README that says where Kona lives now, and one normal release, the one of the first version that looks at the new address (0.64.0). That release has a single file, `latest.json`: the same file as in the release of this repository, whose `url` already points at the installer in this repository. An older copy reads it, downloads the installer from here, checks its signature against the same public key and installs it. From then on it looks at this repository.
+
+To make it: after publishing the release of the first version that has the new address, create the repository `BergasBintang/kona-space` (public, with a README), push a first commit, tag it with the same version, and publish a release that has only that `latest.json` attached. Check it with `curl -sL https://github.com/BergasBintang/kona-space/releases/latest/download/latest.json`. Leave it standing for as long as someone may still have an old copy. It needs no new release for later versions.

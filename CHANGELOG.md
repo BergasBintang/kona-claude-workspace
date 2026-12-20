@@ -2,6 +2,17 @@
 
 Newest first. How versions are named: `docs/VERSIONING.md`.
 
+## 0.64.0, 2026-12-21
+
+Kona has release notes of its own, the scratch files of earlier sessions stay listed and can be deleted at once, and the program now looks for updates at the repository's new name.
+
+- **Release notes inside Kona.** On the welcome page, the version in the footer ("Kona v0.64.0") opens a page with every version of Kona and everything its entry says: the versions in a list on the left (a picker in a narrow window), the one you choose in full on the right, the installed one marked. The notes are part of the program, so they are there offline. Back returns to the projects.
+- **Scratch files stay listed.** The Leftovers page now lists every scratch folder Kona made for a session, also those of sessions from before Kona was closed and opened again, with when each was last used. **Delete all…** asks first, then deletes every one whose session is not running, and says how many it kept. Nothing is deleted by itself.
+- **Notices are toasts.** "Deleted 547 files" and "Stopped it" on the Leftovers page show at the bottom right, no longer in a strip at the top of the page.
+- **A new home.** The repository is now `BergasBintang/kona-claude-workspace`, and Kona looks for updates there. A copy of 0.63.0 or older finds this update through a small page left at the old address. If your copy does not offer it, download the installer once from the Releases page of the new repository.
+- **Proof.** 477 JS tests and 215 Rust tests passed. In a real debug window with its own data folder: the release notes page (12 of 12 checks: opened from the footer, 88 versions, Installed marked, a plain Back, the text takes the width that is left, an old version in full, a 560 px window, Back) and the Leftovers page (15 of 15: three earlier sessions listed, the question, the toast, the folders gone, a folder that is not a session kept). Two Rust tests cover a running session's folder (kept) and a file held open by a program (reported).
+- **Not checked.** The installed program (the dev window was used), a real dev server holding a file in a scratch folder, and the update from an older copy through the old address.
+
 ## 0.63.0, 2026-12-21
 
 A long journey no longer eats your plan: workers look at it and change it one step at a time. The Project page of Settings has a new layout, and its "Saved" notice is a toast.
