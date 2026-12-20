@@ -111,19 +111,17 @@ Kona keeps its own data on your PC: `%APPDATA%\Kona` (projects, accounts, the vo
 | What | Where |
 |---|---|
 | The app (Rust core and React screen) | [app/](app/) |
-| The plan: decisions, features, research, progress | [kona-app.md](kona-app.md) |
 | The look: rules, colours, parts (partly out of date, see its first lines) | [docs/DESIGN.md](docs/DESIGN.md) |
 | The pixel art: cats, the office, frames, the logo, and the scripts that draw them | [art/](art/README.md) |
 | The skills that come with Kona | [docs/SKILLS.md](docs/SKILLS.md) |
 | What was checked, measured and left open | [docs/AUDIT.md](docs/AUDIT.md) |
-| What was learned building the office, roles and workflows | [docs/LESSONS.md](docs/LESSONS.md) |
 | How a version is published and how installed copies update | [docs/RELEASING.md](docs/RELEASING.md) |
 | How versions are numbered, and what changed | [docs/VERSIONING.md](docs/VERSIONING.md), [CHANGELOG.md](CHANGELOG.md) |
 | Rules for an AI agent working in this folder | [CLAUDE.md](CLAUDE.md), [AGENTS.md](AGENTS.md) |
 
 ## Contributing
 
-Kona is built by one person for their own use, so the roadmap is whatever that person needs next. Bug reports and ideas are welcome as issues; a pull request is easiest to take when it is small and says what it checked. Read [docs/LESSONS.md](docs/LESSONS.md) before changing the office, the walls or the cats: it holds the rules and the mistakes that cost the most time.
+Kona is built by one person for their own use, so the roadmap is whatever that person needs next. Bug reports and ideas are welcome as issues; a pull request is easiest to take when it is small and says what it checked. Read [art/README.md](art/README.md) before changing the office, the walls or the cats.
 
 ## License
 

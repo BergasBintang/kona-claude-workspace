@@ -46,3 +46,9 @@ art/out/joints-v*.png
 app/tests/lms-live.mjs
 app/tests/marketing-live.mjs
 app/tests/products-live.mjs
+
+# the maintainer's private notes: the plan and its numbered decisions, the lessons, a research note, and the rules for sessions on this PC (kept on this PC only)
+kona-app.md
+docs/LESSONS.md
+docs/UI-RESEARCH-react-bits.md
+CLAUDE.local.md

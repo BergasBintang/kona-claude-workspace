@@ -1,6 +1,6 @@
 # Edit the Office: the map maker
 
-Agreed with the owner on 2026-10-31 (decision 57 in `kona-app.md`). This is the plan and where it stands. Plain words on purpose.
+Agreed with the owner on 2026-10-31 (decision 57 of the maintainer's private plan). This is the plan and where it stands. Plain words on purpose.
 
 ## What the owner asked for
 
@@ -64,7 +64,7 @@ Agreed with the owner on 2026-10-31 (decision 57 in `kona-app.md`). This is the 
 
 ## Rules for whoever continues
 
-- Read `art/README.md` and `docs/LESSONS.md` first.
+- Read `art/README.md` first.
 - Check a data change by building and comparing the four pictures byte for byte (`md5sum`), as step 1a did.
 - On the turned sides a tile's top corner is not its (i, j) corner: use the highest of its four corners (see `drawGround` in `engine/floor.ts`).
 
