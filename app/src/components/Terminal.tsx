@@ -12,7 +12,7 @@ import { AddButtonDialog, ScriptButtons } from "./term/ScriptButtons";
 import { Button, Glyph, type GlyphState } from "./ui";
 import { Confirm } from "./Confirm";
 import { Help } from "./Help";
-import { useErrorToast } from "../lib/toast";
+import { toastFail, toastOk, useErrorToast } from "../lib/toast";
 
 const PHASE: Record<Phase | "none", { glyph: GlyphState; word: string }> = {
   none: { glyph: "idle", word: "Not started" },
@@ -36,7 +36,6 @@ export function Terminal({ project, visible, onOpenFile }: { project: Project; v
   const [confirmClose, setConfirmClose] = useState(false);
   const [finding, setFinding] = useState(false);
   const [query, setQuery] = useState("");
-  const [notice, setNotice] = useState<string | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLTextAreaElement>(null);
   const findBox = useRef<HTMLInputElement>(null);
@@ -53,7 +52,6 @@ export function Terminal({ project, visible, onOpenFile }: { project: Project; v
     loadButtons(project.id).then((l) => { if (live) setOwn(l); }).catch(() => { if (live) setOwn([]); });
     return () => { live = false; };
   }, [project.id, project.folder]);
-  useEffect(() => { if (!notice) return; const t = setTimeout(() => setNotice(null), 3500); return () => clearTimeout(t); }, [notice]);
   const buttons = useMemo(() => buildButtons(own, files.npm, files.composer), [own, files]);
 
   // the screen belongs to the session; the page only holds it while it is shown
@@ -86,7 +84,7 @@ export function Terminal({ project, visible, onOpenFile }: { project: Project; v
   const saveOwn = async (next: OwnButton[]) => {
     const before = own;
     setOwn(next);
-    try { await saveButtons(project.id, next); } catch (e) { setOwn(before); setNotice(String(e)); }
+    try { await saveButtons(project.id, next); } catch (e) { setOwn(before); toastFail(String(e)); }
   };
   const pick = (b: ScriptButton) => { setText(b.line); bar.current?.focus({ preventScroll: true }); };
 
@@ -107,7 +105,7 @@ export function Terminal({ project, visible, onOpenFile }: { project: Project; v
     const o = { decorations: FIND_COLORS };
     if (back) session.search.findPrevious(query, o); else session.search.findNext(query, o);
   };
-  const copyAll = async () => { if (session && await session.copyAll()) setNotice("Copied"); };
+  const copyAll = async () => { if (session && await session.copyAll()) toastOk("Copied"); };
 
   const rows = useMemo(() => Math.min(6, Math.max(1, text.split("\n").length)), [text]);
   const state = PHASE[phase];
@@ -127,7 +125,6 @@ export function Terminal({ project, visible, onOpenFile }: { project: Project; v
               </span>
             : <span className="flex min-w-0 flex-1 items-center gap-2"><span className="truncate font-mono text-[12px] leading-5 text-text-tertiary" title={project.folder}>{project.folder}</span>
                 <Help title="Terminal"><p className="m-0">A terminal is a real PowerShell in this project's folder, for git, npm, ssh and the like.</p><p className="m-0">It starts only when you press Start, and uses about 70 MB until you close it. It keeps running while you look at other pages, and stops when Kona closes.</p></Help></span>}
-          {notice && <span role="status" className="shrink-0 text-[13px] text-text-secondary">{notice}</span>}
           {session && (
             <span className="flex shrink-0 items-center gap-2">
               <Button variant="quiet" small onClick={() => void copyAll()}>Copy all</Button>

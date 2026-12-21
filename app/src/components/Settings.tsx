@@ -13,7 +13,7 @@ import { Select } from "./pick";
 import { DEFAULT_ZOOM, getZoom, onZoom, setZoom, ZOOMS, type Zoom } from "../lib/zoom";
 import { checkForUpdate, installUpdate, useUpdate } from "../lib/update";
 import { KonaMark } from "./KonaMark";
-import { useErrorToast } from "../lib/toast";
+import { toastOk, useErrorToast } from "../lib/toast";
 
 const size = (b: number) => (b < 1024 * 1024 ? `${Math.max(1, Math.round(b / 1024))} KB` : `${(b / 1024 / 1024).toFixed(1)} MB`);
 const when = (name: string) => name.replace(/^(\d{4}-\d{2}-\d{2})-(\d{2})-(\d{2})$/, "$1 $2:$3");
@@ -21,7 +21,6 @@ const when = (name: string) => name.replace(/^(\d{4}-\d{2}-\d{2})-(\d{2})-(\d{2}
 export function GeneralSettings({ accounts, onAccounts, version }: { accounts: Account[]; onAccounts: (next: Account[]) => void; version: string }) {
   const [s, setS] = useState<SettingsT | null>(null);
   const [backups, setBackups] = useState<BackupInfo[]>([]);
-  const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   useErrorToast(error);
   const [busy, setBusy] = useState(false);
@@ -33,17 +32,15 @@ export function GeneralSettings({ accounts, onAccounts, version }: { accounts: A
   const load = useCallback(() => { getSettings().then(setS).catch(() => {}); listBackups().then(setBackups).catch(() => setBackups([])); }, []);
   const syncSettings = useSyncTick("settings"); // another Kona window changed the settings: read them again
   useEffect(() => { load(); }, [load, syncSettings]);
-  useEffect(() => { if (!notice) return; const t = setTimeout(() => setNotice(null), 9000); return () => clearTimeout(t); }, [notice]);
   const doBackup = async () => {
     setBusy(true); setError(null);
-    try { const b = await backupNow(); setNotice(`Backed up ${b.files} files (${size(b.bytes)}) to ${b.path}`); load(); } catch (e) { setError(String(e)); } finally { setBusy(false); }
+    try { const b = await backupNow(); toastOk(`Backed up ${b.files} files (${size(b.bytes)}) to ${b.path}`); load(); } catch (e) { setError(String(e)); } finally { setBusy(false); }
   };
 
   return (
     <main className="flex min-w-0 flex-1 flex-col overflow-y-auto">
       <div className="flex w-full flex-col gap-8 px-8 pt-8 pb-10">
         <h1 className="m-0 text-[30px] leading-[38px] font-bold">Settings</h1>
-        {notice && <div role="status" className="flex items-start gap-2.5 border border-line-subtle bg-surface-2 px-4 py-3 text-[14px] leading-5"><Glyph state="done" size={16} /> <span className="break-all">{notice}</span></div>}
 
         <Accounts accounts={accounts} onChanged={onAccounts} />
 

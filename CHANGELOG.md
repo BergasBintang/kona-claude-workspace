@@ -2,6 +2,16 @@
 
 Newest first. How versions are named: `docs/VERSIONING.md`.
 
+## 0.65.0, 2026-12-21
+
+Moving a ticket to Done now does the merge and the clean-up for you in one window, a chain keeps one note instead of many, and more notices are toasts.
+
+- **Done opens the steps.** When a ticket that works in its own copy of the project is moved to Done (dragged on the Board, or set in its dialog, which the Flow page opens), a window lists three steps: merge the copy into the main branch, mark the ticket Done, remove the copy. **Finish** runs them one by one and shows each. A merge that would clash stops everything before the ticket is marked, says which files clash, and offers **Try again**, **Mark Done without merging** and **Close**. A removal that cannot finish (a program still holds a file) does not hold the ticket back: it is Done and merged, the window says the copy is still there, and it can be removed again from the Worktrees page. The Worktrees page works as before, and a Done card whose copy is still on the disk says **Copy still there**.
+- **A chain keeps one note.** When a session starts on a ticket that is in a chain, Kona makes the chain's note (`chain-<name>`, with Summary, Decisions, Findings and Open work) and tells the worker to add its lines there, each starting with its ticket number. A worker on a chain ticket who tries to start a new note of its own is sent to the chain's note; if it really is another subject it can say so with `separate`.
+- **More notices are toasts.** Saved, Deleted, Filed under and the failures of the Brain; the backup result on Settings; Saved on Worker settings and on a person's tone, job and voice; Copied and a failed button save in the Terminal; the failure under the Meeting question box; and "data deleted" on Mockups. A failure of a Brain action no longer replaces the whole page with its error.
+- **Proof.** 477 JS tests and 216 Rust tests passed (one new: a chain's note). In a real debug window on a throwaway project: the Finish steps (three cases: a clean copy, a merge that clashes, a removal held by a running program; 17 checks passed, with screenshots). In a real conversation with a Haiku worker on a throwaway chain: it added a decision and a finding to the chain's note, with the ticket number, and made no note of its own; asked to make notes of its own, it was sent to the chain's note once and made them anyway once (the owner's words asked for it).
+- **Not checked.** The toasts that moved (the screens were not opened), the Finish window in a narrow window, a real chain of three tickets or more with two workers, the installed program, and the plan bars before and after the conversation (the page's text did not give them).
+
 ## 0.64.0, 2026-12-21
 
 Kona has release notes of its own, the scratch files of earlier sessions stay listed and can be deleted at once, and the program now looks for updates at the repository's new name.

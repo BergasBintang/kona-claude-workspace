@@ -68,6 +68,40 @@ session: {session}
     Ok(id)
 }
 
+/// The id of the one note a chain keeps: "chain" and the chain's name, so a second chain of another name has its own.
+pub fn chain_note_id(c: &tickets::Chain) -> String { slug(&format!("chain {}", c.name)) }
+
+/// The chain a ticket is in, from the tickets of the project (None for a ticket with no arrow).
+pub fn chain_of(project: &Path, ticket_id: &str) -> Option<tickets::Chain> {
+    tickets::chains(&tickets::list(&tickets::dir(project))).into_iter().find(|c| c.ids.iter().any(|i| i == ticket_id))
+}
+
+/// A chain keeps ONE note (its workers used to write a note each, and the notes of one piece of work were scattered). Kona makes it, with the sections the workers add to, the first time a
+/// session of the chain needs it; a session saved it, so any later session may update it with save_note. Returns its id, or None when a note of the owner's already has that id (then the chain has none).
+pub fn ensure_chain_note(project: &Path, c: &tickets::Chain) -> Option<String> {
+    let id = chain_note_id(c);
+    if !brain::valid_id(&id) { return None; }
+    if let Ok(old) = std::fs::read_to_string(brain::dir(project).join(format!("{id}.md"))) {
+        let (meta, _) = brain_search::front_matter(&old);
+        return (meta.get("source").map(String::as_str) == Some("agent") && !meta.contains_key("edited_by")).then_some(id);
+    }
+    let today: String = tickets::now().chars().take(10).collect();
+    let topic = brain::clean_topic(&c.name);
+    let mut text = format!("---\ntitle: Chain: {}\nkind: topic\ndate: {today}\n", c.name);
+    if !topic.is_empty() { text.push_str(&format!("topic: {topic}\n")); }
+    text.push_str(&format!("source: agent\n---\n# Chain: {}\n\nThe one note of this chain ({}). Each ticket adds its lines to the sections below, starting each line with its ticket number.\n\n## Summary\n\n## Decisions\n\n## Findings\n\n## Open work\n", c.name, c.ids.join(", ")));
+    brain::save(project, &id, &text).ok()?;
+    brain::regenerate_indexes(project);
+    Some(id)
+}
+
+/// What a session on a ticket of a chain is told about the chain's note (None when the ticket is in no chain).
+pub fn chain_note_prompt(project: &Path, ticket_id: &str) -> Option<String> {
+    let c = chain_of(project, ticket_id)?;
+    let id = ensure_chain_note(project, &c)?;
+    Some(format!("This ticket is part of the chain \"{}\" ({}). The chain keeps ONE note, {id}, for what its tickets decide and find out. Add to it with save_note (id {id}, section Decisions, Findings or Open work, append true) and start each line with your ticket number. Do not write a separate note for this chain's work: Kona refuses it unless you say it is another subject.", c.name, c.ids.join(", ")))
+}
+
 /// The front matter keys Kona writes itself on a note a session saves. Any other key a note has (where a document was moved from, its status) is kept when the note is saved again.
 const MANAGED: [&str; 11] = ["title", "kind", "date", "updated", "status", "source", "session", "role", "ticket", "tickets", "topic"];
 
@@ -161,6 +195,14 @@ fn save_note_with(ctx: &Ctx, a: &Value, by_journey_tool: bool) -> Result<String,
     }
     // A new note (not an update) is held to two rules that a prompt alone did not keep (decision 111): look for a note to update first, and never leave the new one unlinked.
     let mut linked_from: Vec<String> = Vec::new();
+    // A session on a ticket of a chain adds to the chain's one note instead of starting its own (a prompt alone left the notes of one piece of work scattered).
+    if old.is_none() && section.is_none() && !ctx.ticket.is_empty() && kind_arg.as_deref() != Some("journey") && !a.get("separate").and_then(Value::as_bool).unwrap_or(false) {
+        if let Some(c) = chain_of(&ctx.project, &ctx.ticket) {
+            if let Some(cid) = ensure_chain_note(&ctx.project, &c) {
+                return Err(format!("This ticket is in the chain \"{}\", which keeps one note: {cid}. Add what you have to say to it: save_note with id {cid}, section Decisions, Findings or Open work, append true, and start the line with {}. Only if this is truly another subject, save again with separate set to true.", c.name, ctx.ticket));
+            }
+        }
+    }
     if old.is_none() && section.is_none() {
         let notes: Vec<brain_search::Note> = brain_search::load_notes(&ctx.project).into_iter().filter(|n| n.layer == "project" && !n.generated).collect();
         if !notes.is_empty() {
@@ -508,6 +550,7 @@ fn tools() -> Value {
             "kind": {"type": "string", "enum": ["decision", "topic", "open", "note", "journey"], "description": "decision: something decided, with the reason. topic: how something works or what was found. open: work still to do. journey: the map of what a person does in the product, in the format of the starter note kona-journey (the project has one at most; once it exists, change its map with journey_change, not with save_note). note: anything else. Default note."},
             "id": {"type": "string", "description": "Lower-case letters, digits and dashes. Optional: made from the title when left out."},
             "topic": {"type": "string", "description": "What the note is about, in one to four words. Use one of the topics list_notes shows on its first line when one fits, so the note lands with the others of its topic; a new topic only when none fits. Optional: a note saved again keeps its topic."},
+            "separate": {"type": "boolean", "description": "Only for a new note from a ticket in a chain, which Kona held back because the chain keeps one note: true says this is really another subject."},
             "new_topic": {"type": "boolean", "description": "Only for a new note that Kona held back as the same topic as an existing note: true says it is really another topic."},
             "section": {"type": "string", "description": "To change one part of a note you saved before: its id in id and the heading of that part here (without the #). body then replaces that section only; the rest of the note stays as it is."},
             "append": {"type": "boolean", "description": "With section: add body at the end of that section instead of replacing it."}}, "required": ["body"]}}
@@ -1110,6 +1153,33 @@ See [[refund-policy]].", "topic": "Plan"})).unwrap();
         // a note saved by another session, never edited by the owner, is updated and not refused
         c.session = "zzzz9999-0000".into();
         assert!(save_note(&c, &json!({"id": "hosting-costs", "title": "Hosting costs", "body": "Changed by another session."})).unwrap().starts_with("Updated"));
+    }
+
+    #[test]
+    fn a_chain_keeps_one_note_and_a_ticket_of_the_chain_adds_to_it_instead_of_writing_its_own() {
+        let mut c = ctx("chainnote");
+        let b = tickets::create(&c.dir, NewTicket { title: "Build the pages".into(), ..Default::default() }, "test").unwrap();
+        let a = tickets::create(&c.dir, NewTicket { title: "Write the wording".into(), workflow: "Launch pages".into(), hands_off_to: vec![b.id.clone()], ..Default::default() }, "test").unwrap();
+        c.ticket = b.id.clone();
+        let told = chain_note_prompt(&c.project, &b.id).unwrap();
+        assert!(told.contains("chain-launch-pages") && told.contains("Launch pages"), "{told}");
+        assert!(note(&c, "chain-launch-pages").contains("## Findings"), "Kona made the note with its sections");
+        // a ticket outside every chain is told nothing and is not held back
+        let loose = tickets::create(&c.dir, NewTicket { title: "Alone".into(), ..Default::default() }, "test").unwrap();
+        assert!(chain_note_prompt(&c.project, &loose.id).is_none());
+        // a new note from a ticket of the chain is refused and points to the chain's note
+        let refused = save_note(&c, &json!({"title": "What the pages need", "body": "Some findings, see [[chain-launch-pages]]."})).unwrap_err();
+        assert!(refused.contains("chain-launch-pages") && refused.contains(&b.id), "{refused}");
+        // adding to the chain's note works, whoever saved it, and the ticket is put on it
+        c.session = "zzzz9999-0000".into();
+        assert!(save_note(&c, &json!({"id": "chain-launch-pages", "section": "Findings", "append": true, "body": format!("- {}: the pages need a footer.", b.id)})).unwrap().starts_with("Updated"));
+        assert!(note(&c, "chain-launch-pages").contains("the pages need a footer"));
+        // another subject is allowed when the session says so
+        save_note(&c, &json!({"title": "Hosting costs", "separate": true, "body": "A small server, see [[chain-launch-pages]]."})).unwrap();
+        // a session with no ticket (or on one of no chain) is not held back
+        c.ticket = loose.id.clone();
+        save_note(&c, &json!({"title": "Backups", "body": "Daily, see [[hosting-costs]]."})).unwrap();
+        let _ = a;
     }
 
     #[test]

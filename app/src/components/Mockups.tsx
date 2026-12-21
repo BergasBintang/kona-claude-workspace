@@ -14,6 +14,7 @@ import { Confirm } from "./Confirm";
 import { MARGIN, MAX_ZOOM, clampZoom, dataLine, dialogLine, filesSignature, humanBytes, fitScale, frameMessage, layout, ALLOW_WORDS, liveAllow, livePhaseLine, liveSandbox, liveUrl, pageUrl, percent, stepZoom, wheelZoom, type Device } from "../lib/mockview";
 import { NOTE_MAX, addPin, editPin, measureLine, pageFile, partLabel, pickMessage, pinsForPage, placeNote, removePin, scopeLine, toScreen, type Box, type Part, type Pin } from "../lib/mockpick";
 import { Help } from "./Help";
+import { toastOk } from "../lib/toast";
 import { IconButton, type IconName } from "./Icon";
 import { Button, ago } from "./ui";
 
@@ -190,7 +191,7 @@ function MockupView({ project, card, base, send, onBack }: { project: Project; c
     try {
       if (deleting === "stop") await liveStop();
       const said = await liveDeleteData(project.id, card.id, live.approval);
-      setDeleting(null); setDataNote(said);
+      setDeleting(null); setDataNote(said); toastOk(said); // dataNote also makes the page read the kept data again
     } catch (e) { setDeleteError(String(e).replace(/^Error: /, "")); }
     finally { setDeleteBusy(false); }
   };
@@ -427,7 +428,6 @@ function MockupView({ project, card, base, send, onBack }: { project: Project; c
           {startError && !asking && <p role="alert" className="m-0 max-w-[720px] text-[15px] leading-6">{startError}</p>}
           {!busy && data?.exists && <p className="m-0 max-w-[720px] text-[15px] leading-6">{dataLine(data)}</p>}
           {!busy && data?.exists && accounts.length > 0 && <div className="w-full max-w-[960px] border border-line-subtle"><LiveAccounts accounts={accounts} always /></div>}
-          {!busy && dataNote && <p role="status" className="m-0 max-w-[720px] text-[15px] leading-6 font-bold">{dataNote}</p>}
           <div className="flex flex-wrap gap-3">
             {busy
               ? <Button variant="quiet" onClick={() => void liveStop()}>Stop</Button>

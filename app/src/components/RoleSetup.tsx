@@ -4,7 +4,7 @@ import { useState } from "react";
 import { type VoiceSettings, roleLabel, type Role } from "../lib/api";
 import { Button } from "./ui";
 import { Help } from "./Help";
-import { useErrorToast } from "../lib/toast";
+import { toastOk, useErrorToast } from "../lib/toast";
 
 const STARTERS = ["Careful and blunt: says what is wrong first.", "Warm and patient: explains as if to a friend.", "Short and dry: facts only, no filler.", "Curious: asks one question before starting."];
 
@@ -32,15 +32,14 @@ export function RoleSetup({ role, projectName, changedHere, onSaveHere, onSaveAl
   const [error, setError] = useState<string | null>(null);
   useErrorToast(error);
   const [busy, setBusy] = useState(false);
-  const [saved, setSaved] = useState(false);
   const words = persona.trim() ? persona.trim().split(/\s+/).length : 0;
   const who = role.person || "this person";
 
   const finish = async (work: () => Promise<Role>) => {
-    setBusy(true); setError(null); setSaved(false);
+    setBusy(true); setError(null);
     try {
       const out = await work();
-      setSaved(true); setPersona(out.persona ?? ""); setVoice(out.voice); setBrief(out.brief);
+      toastOk("Saved. It is used by the next conversation."); setPersona(out.persona ?? ""); setVoice(out.voice); setBrief(out.brief);
     } catch (e) { setError(String(e)); }
     setBusy(false);
   };
@@ -92,7 +91,6 @@ export function RoleSetup({ role, projectName, changedHere, onSaveHere, onSaveAl
       <div className="flex flex-wrap items-center gap-3">
         <Button onClick={() => void finish(() => onSaveHere(text))} disabled={busy}>Save for {projectName}</Button>
         <Button variant="ghost" onClick={() => void finish(() => onSaveAll(text))} disabled={busy}>Save for every project</Button>
-        {saved && <span role="status" className="text-[14px] leading-5 text-text-secondary">Saved. It is used by the next conversation.</span>}
         <span className="flex-1" />
         {changedHere && <><Button variant="ghost" small onClick={() => void finish(onPutBack)} disabled={busy}>Put back</Button><Help title="Put back"><p className="m-0">Takes the tone, the job and the voice that {projectName} changed off {who} again, so they follow their own text here. Nothing else is touched.</p></Help></>}
       </div>

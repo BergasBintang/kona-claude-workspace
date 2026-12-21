@@ -272,7 +272,9 @@ pub async fn start(app: AppHandle, sessions: &Sessions, folder: String, role: Op
     let voice_prompt = match &role { Some(r) => Persona::for_role(&r.person, r.persona.trim(), &r.voice, persona.enabled).prompt(), None => persona.prompt() }; // a person talks in their own voice; with no role the shared one
     let mut extra: Vec<String> = role.as_ref().map(|r| if r.person.is_empty() { r.brief.trim().to_string() } else { format!("Your name is {}. {}", r.person, r.brief.trim()) }).filter(|b| !b.is_empty()).into_iter().chain(skill_notes(&kit))
         .chain(crate::ssh::allowed_prompt(&ssh_hosts, role.as_ref().map(|r| r.id.as_str())))
-        .chain(ticket.as_ref().map(|t| tickets::prompt_for(t, &folder, &tickets::incoming(&tickets::dir(std::path::Path::new(&folder)), &t.id)))).chain(digest.filter(|d| !d.trim().is_empty())).chain(team_prompt(&team, role.as_ref().map(|r| r.id.as_str()))).chain([BRAIN_RULES.to_string(), READABLE_FILES.to_string()]).chain(voice_prompt).collect();
+        .chain(ticket.as_ref().map(|t| tickets::prompt_for(t, &folder, &tickets::incoming(&tickets::dir(std::path::Path::new(&folder)), &t.id))))
+        .chain(ticket.as_ref().and_then(|t| crate::mcp::chain_note_prompt(std::path::Path::new(&folder), &t.id)))
+        .chain(digest.filter(|d| !d.trim().is_empty())).chain(team_prompt(&team, role.as_ref().map(|r| r.id.as_str()))).chain([BRAIN_RULES.to_string(), READABLE_FILES.to_string()]).chain(voice_prompt).collect();
     // where temporary files go (decision 130): the folder is also in TEMP, so programs that read it need no telling; this line is for the writes a person makes by hand
     if let Some(tmp) = base.as_deref().map(|b| crate::leftovers::session_tmp(b, &id)) { extra.push(format!("Temporary files (scratch scripts, screenshots, logs, downloads) go in {}. TEMP, TMP and TMPDIR already point there. Do not leave them in the project or anywhere else.", tmp.to_string_lossy())); }
     if !extra.is_empty() {

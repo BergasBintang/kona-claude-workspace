@@ -7,7 +7,7 @@ import { Button, Glyph, RoleMark } from "./ui";
 import { Help } from "./Help";
 import { Select } from "./pick";
 import { RoleSetup, type Text } from "./RoleSetup";
-import { useErrorToast } from "../lib/toast";
+import { toastOk, useErrorToast } from "../lib/toast";
 
 export type SettingsTab = "project" | "worker";
 export const SETTINGS_TABS: { id: SettingsTab; label: string }[] = [{ id: "project", label: "Project" }, { id: "worker", label: "Worker" }];
@@ -33,14 +33,11 @@ export function groupRoles(roles: Role[]): { group: string; people: Role[] }[] {
 }
 
 export function WorkerSettings({ roles, base, overrides, folder, projectName, onOverrides, onSaved }: { roles: Role[]; /** each person's own setting, before this project's changes */ base: Role[]; overrides: Record<string, RoleOverride>; folder: string; projectName: string; onOverrides: (all: Record<string, RoleOverride>) => void; onSaved: (r: Role) => void }) {
-  const [saved, setSaved] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   useErrorToast(error);
   const [open, setOpen] = useState<string | null>(null);
   const groups = useMemo(() => groupRoles(roles), [roles]);
   const person = roles.find((r) => r.id === open) ?? null;
-
-  useEffect(() => { if (!saved) return; const t = setTimeout(() => setSaved(null), 4000); return () => clearTimeout(t); }, [saved]);
 
   /** A choice is kept for this project only (decision 121). Choosing what the person's own setting already is takes the change off again. */
   const change = async (r: Role, what: string, patch: RoleOverride) => {
@@ -53,12 +50,12 @@ export function WorkerSettings({ roles, base, overrides, folder, projectName, on
     }
     try {
       onOverrides(await saveWorkerOverride(folder, r.id, next));
-      setSaved(`${roleLabel(r)}: ${what}, in ${projectName} only. It is used by their next conversation here.`);
+      toastOk(`Saved. ${roleLabel(r)}: ${what}, in ${projectName} only. It is used by their next conversation here.`);
     } catch (e) { setError(String(e)); }
   };
   const putBack = async (r: Role) => {
     setError(null);
-    try { onOverrides(await saveWorkerOverride(folder, r.id, {})); setSaved(`${roleLabel(r)}: back to their own setting in ${projectName}.`); } catch (e) { setError(String(e)); }
+    try { onOverrides(await saveWorkerOverride(folder, r.id, {})); toastOk(`Saved. ${roleLabel(r)}: back to their own setting in ${projectName}.`); } catch (e) { setError(String(e)); }
   };
 
   /** the tone, the job and the voice for this project: a part that is the person's own text is not kept as a change */
@@ -94,9 +91,6 @@ export function WorkerSettings({ roles, base, overrides, folder, projectName, on
         <div className="flex flex-wrap items-center gap-3">
           <h2 className="m-0 text-[18px] leading-7 font-bold">Workers</h2>
           <Help title="Workers"><p className="m-0">A choice here is for this project only; other projects keep their own. A person who was not changed here follows their own setting, which is what a new project starts with. A choice is kept at once and used by the next conversation of that person in this project.</p><p className="m-0">Own copy: each ticket gets a separate copy of the repo, so two people never change the same file. Main folder: the person works straight in the project's folder. A ticket can still choose for itself.</p><p className="m-0">Model: the newest of each kind. Effort: how long the person thinks before answering; more costs more of your plan, and Default leaves it to Claude Code.</p><p className="m-0">Tone, job and voice are behind Edit.</p></Help>
-          <div role="status" aria-live="polite" className="min-h-5 empty:hidden">
-            {saved && <span className="flex items-center gap-2 text-[14px] leading-5 text-text-secondary"><Glyph state="done" size={16} />Saved. {saved}</span>}
-          </div>
         </div>
 
         <div className="overflow-x-auto">

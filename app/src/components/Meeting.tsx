@@ -9,6 +9,7 @@ import { roleLabel, type Project, type Role } from "../lib/api";
 import { Markdown } from "./brain/Markdown";
 import { PermissionCard, QuestionCard } from "./Chat";
 import { Help } from "./Help";
+import { useErrorToast } from "../lib/toast";
 import { IconButton } from "./Icon";
 import { Select } from "./pick";
 import { Button, Glyph, RoleMark, type GlyphState } from "./ui";
@@ -66,6 +67,7 @@ export function Meeting(p: MeetingProps) {
 function Ask({ roles, onAsk, onCancel }: MeetingProps & { onCancel?: () => void }) {
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
+  useErrorToast(error);
   const [busy, setBusy] = useState(false);
   const chair = roles.find((r) => r.id === "secretary");
   const go = async () => {
@@ -87,7 +89,6 @@ function Ask({ roles, onAsk, onCancel }: MeetingProps & { onCancel?: () => void 
       <textarea value={text} onChange={(e) => setText(e.target.value)} rows={4} aria-label="What should the meeting find out?" placeholder="For example: should we move the old customer data to the new storage now, or wait?"
         onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void go(); } }}
         className="min-h-[120px] w-full border border-line-strong bg-inset px-3.5 py-3 text-[15px] leading-6 text-text placeholder:text-text-tertiary" />
-      {error && <p role="alert" className="m-0 text-[14px] leading-5 text-state-left">{error}</p>}
       <div className="flex items-center justify-between gap-3">
         <span className="text-[13px] leading-5 text-text-tertiary">Nobody works until you press Start the meeting.</span>
         <span className="flex gap-2">{onCancel && <Button variant="quiet" onClick={onCancel}>Back</Button>}<Button onClick={() => void go()} disabled={!text.trim() || busy}>{busy ? "Asking…" : "Ask who to call"}</Button></span>

@@ -67,11 +67,13 @@ const STEP_VIEW: Record<RemoveStep["state"], { glyph: GlyphState; word: string; 
   failed: { glyph: "left", word: "Stopped here", tone: "text-state-left" },
 };
 
-/** The steps of a removal, one line each: what was done, and for the step that stopped, what blocked it. */
-function Steps({ report }: { report: RemoveReport }) {
+export type StepRow = { id: string; label: string; state: RemoveStep["state"]; detail: string };
+
+/** The steps of a removal (or of finishing a ticket), one line each: what was done, and for the step that stopped, what blocked it. */
+export function Steps({ steps }: { steps: StepRow[] }) {
   return (
     <ol className="m-0 flex list-none flex-col gap-2 p-0">
-      {report.steps.map((st) => {
+      {steps.map((st) => {
         const v = STEP_VIEW[st.state];
         return (
           <li key={st.id} className="flex flex-col gap-0.5 border border-line-subtle bg-inset px-3.5 py-2.5">
@@ -190,7 +192,7 @@ export function Worktrees({ project, onChanged }: { project: Project; onChanged:
           busy={busy} disabled={!report && w.changed > 0 && !discard} error={actionError} onConfirm={run} onCancel={close}>
           {report || (busy && live) ? (
             <>
-              <Steps report={report ?? { ok: false, message: "", hint: "", steps: live!, cleared: false }} />
+              <Steps steps={report?.steps ?? live!} />
               {report?.hint && <p className="m-0 text-text">{report.hint}</p>}
             </>
           ) : (<>

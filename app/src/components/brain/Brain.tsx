@@ -19,6 +19,7 @@ import { JourneyView } from "./JourneyView";
 import { Help } from "../Help";
 import { findNotes } from "../../lib/brain/finder.ts";
 import { usePageActive } from "../../lib/pageactive";
+import { toastFail, toastOk } from "../../lib/toast";
 
 /** What tells two readings of the notes apart: each note, where it is kept, when it changed and how long it is */
 export const brainStamp = (d: BrainData) => `${d.memory_dir ?? ""}\n${d.notes.map((n) => `${n.layer}|${n.id}|${n.mtime}|${n.text.length}`).join("\n")}`;
@@ -36,7 +37,6 @@ export function BrainPlace({ project, tab, onTab, onAsk }: { project: Project; t
   const [open, setOpen] = useState<string | null>(null); // a note id, "" is a new note
   const [draftTitle, setDraftTitle] = useState("");
   const [web, setWeb] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [auto, setAuto] = useState(autoNoteOn());
   const [dirty, setDirty] = useState(false); // the open note has text typed that is not saved
@@ -78,8 +78,7 @@ export function BrainPlace({ project, tab, onTab, onAsk }: { project: Project; t
     return () => clearInterval(t);
   }, [pageActive, project.id]);
   // the open note was removed from outside (by a session or another window): go back to the list instead of showing an empty editor
-  useEffect(() => { if (data && noteIsGone(open, [data.notes, starterNotes])) { setOpen(null); setNotice("That note was removed."); } }, [data, open]);
-  useEffect(() => { if (!notice) return; const t = setTimeout(() => setNotice(null), 9000); return () => clearTimeout(t); }, [notice]);
+  useEffect(() => { if (data && noteIsGone(open, [data.notes, starterNotes])) { setOpen(null); toastOk("That note was removed."); } }, [data, open]);
 
   const raw = useMemo<RawNote[]>(() => [...(data?.notes ?? []).map((n) => ({ ...n, layer: n.layer as Layer })), ...starterNotes], [data]);
   const brain = useMemo(() => new Engine(raw), [raw]);
@@ -95,14 +94,14 @@ export function BrainPlace({ project, tab, onTab, onAsk }: { project: Project; t
     const answered = id && draftTitle ? wanted.find((w) => w.question === draftTitle) : undefined;
     if (answered) void wantedRemove(project.id, answered.question).then(setWanted);
     setDraftTitle("");
-    load(); setOpen(id); goTab("notes"); setNotice(id ? "Saved." : "Deleted.");
+    load(); setOpen(id); goTab("notes"); toastOk(id ? "Saved." : "Deleted.");
   };
 
   /** the Report's "File under": writes the topic line of a note, nothing else, then reads the notes again */
   const fileUnder = (id: string, topic: string) => {
     const n = brain.notes.get(id);
     if (!n || n.readonly) return;
-    void saveNote(project.id, id, setFrontLine(n.raw, "topic", topic)).then(() => { load(); setNotice(`Filed “${n.title}” under ${topic}.`); }).catch((e) => setError(String(e)));
+    void saveNote(project.id, id, setFrontLine(n.raw, "topic", topic)).then(() => { load(); toastOk(`Filed “${n.title}” under ${topic}.`); }).catch((e) => toastFail(String(e)));
   };
 
   const countsLine = `${project.name}: ${counts.project} of your notes, ${counts.starter} starter notes${data?.memory_dir ? `, ${counts.memory} from Claude's memory` : ""}.`;
@@ -197,8 +196,8 @@ export function BrainPlace({ project, tab, onTab, onAsk }: { project: Project; t
   } else if (tab === "ask") {
     body = (
       <AskChat project={project} brain={brain} ready={data !== null} counts={countsLine} turns={turns} setTurns={setTurns} onOpen={openNote} onWeb={setWeb} onWrite={writeNote}
-        onGoDeeper={async (question) => { setBusy(true); try { await onAsk(question); } catch (e) { setError(String(e)); } finally { setBusy(false); } }}
-        onWanted={setWanted} onSaved={() => { load(); setNotice("Saved."); }} />
+        onGoDeeper={async (question) => { setBusy(true); try { await onAsk(question); } catch (e) { toastFail(String(e)); } finally { setBusy(false); } }}
+        onWanted={setWanted} onSaved={() => { load(); toastOk("Saved."); }} />
     );
     fill = true;
   } else if (tab === "journey") body = <JourneyView projectId={project.id} accountId={project.account ?? null} brain={brain} onOpen={openNote} />;
@@ -206,9 +205,8 @@ export function BrainPlace({ project, tab, onTab, onAsk }: { project: Project; t
 
   return (
     <main className="flex min-w-0 flex-1 flex-col">
-      {(notice || busy) && <div className="flex shrink-0 flex-col gap-3 border-b border-line-subtle px-8 pt-4 pb-4">
-        {notice && <div role="status" className="flex items-start gap-2.5 border border-line-subtle bg-surface-2 px-4 py-3 text-[14px] leading-5"><Glyph state="done" size={16} /> {notice}</div>}
-        {busy && <p className="m-0 text-[13px] text-text-tertiary">Starting a session…</p>}
+      {busy && <div className="flex shrink-0 flex-col gap-3 border-b border-line-subtle px-8 pt-4 pb-4">
+        <p className="m-0 text-[13px] text-text-tertiary">Starting a session…</p>
       </div>}
       <div className={`flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-8 pt-6 ${fill ? "pb-8" : "pb-10"}`}>{body}</div>
 
