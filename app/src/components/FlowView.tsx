@@ -33,7 +33,7 @@ function workerState(every: TicketView[], roleId: string): { glyph: GlyphState; 
   return { glyph: "idle", word: "Nothing to do" };
 }
 
-export function FlowView({ tickets: every, roles, showFinished, suggested = [], zoom, onFit, dialogOpen, onOpen }: { tickets: TicketView[]; roles: Role[]; /** the size the owner picked (1 is the readable size), or null for the readable size */ zoom: number | null; /** says the size at which the whole flow fits the window, so the Board's zoom buttons know when they are at it */ onFit: (fit: number) => void; /** a ticket is open in its dialog: Esc belongs to the dialog */ dialogOpen: boolean; /** links the owner is looking at but has not applied: drawn dashed, and they place the chains as if they were made */ suggested?: { from: string; to: string }[]; /** chains whose tickets are all done are shown too (the button for it is in the Board's top right) */ showFinished: boolean; onOpen: (id: string) => void }) {
+export function FlowView({ tickets: every, roles, showFinished, suggested = [], zoom, onFit, dialogOpen, onOpen, onRename }: { tickets: TicketView[]; roles: Role[]; /** the size the owner picked (1 is the readable size), or null for the readable size */ zoom: number | null; /** says the size at which the whole flow fits the window, so the Board's zoom buttons know when they are at it */ onFit: (fit: number) => void; /** a ticket is open in its dialog: Esc belongs to the dialog */ dialogOpen: boolean; /** links the owner is looking at but has not applied: drawn dashed, and they place the chains as if they were made */ suggested?: { from: string; to: string }[]; /** chains whose tickets are all done are shown too (the button for it is in the Board's top right) */ showFinished: boolean; onOpen: (id: string) => void; /** the owner gave a chain a new name (any ticket of the chain says which); it resolves when the name is saved, and rejects with the reason in words */ onRename: (ticketId: string, name: string) => Promise<void> }) {
   // a chain whose tickets are all done is put away; a done ticket in a chain that is still going stays, faded
   const finished = useMemo(() => finishedChains(every, flowEdges(every)), [every]);
   const tickets = useMemo(() => (showFinished ? every : every.filter((t) => !finished.has(t.id))), [every, finished, showFinished]);
@@ -48,14 +48,13 @@ export function FlowView({ tickets: every, roles, showFinished, suggested = [], 
     // each chain has its own block of columns, and the next chain starts to the right of it, so no arrow runs from one chain into another
     const chains = flowChains(tickets, edges);
     const chainOf: Record<string, number> = {};
-    const blocks: { x: number; width: number; label: string }[] = [];
+    const blocks: { x: number; width: number; label: string; start: string }[] = [];
     let cx = LABEL + 14;
     chains.forEach((ch, i) => {
       ch.ids.forEach((id) => { chainOf[id] = i; });
       const cols = ch.linked ? Math.max(...ch.ids.map((id) => level[id] ?? 0)) + 1 : 1;
       const width = cols * W + (cols - 1) * GX;
-      const start = tickets.find((t) => t.id === ch.start);
-      blocks.push({ x: cx, width, label: ch.linked ? (start?.workflow || start?.title || ch.start) : "Not linked" });
+      blocks.push({ x: cx, width, label: ch.name, start: ch.linked ? ch.start : "" });
       cx += width + CHAIN_GAP;
     });
     const at: Record<string, { x: number; y: number }> = {};
@@ -85,6 +84,13 @@ export function FlowView({ tickets: every, roles, showFinished, suggested = [], 
   const pageActive = usePageActive();
   const [picked, setPicked] = useState<string | null>(null); // the focused ticket: its lines stay lit while the pointer moves
   const [hover, setHover] = useState<string | null>(null);
+  const [naming, setNaming] = useState<{ start: string; draft: string; error: string } | null>(null); // the chain being renamed, from the ticket that stands for it
+  const rename = async () => {
+    if (!naming) return;
+    const old = lay.blocks.find((b) => b.start === naming.start)?.label ?? "", name = naming.draft.trim();
+    if (name === "" || name === old) { setNaming(null); return; }
+    try { await onRename(naming.start, name); setNaming(null); } catch (e) { setNaming({ ...naming, error: String(e).replace(/^Error: /, "") }); }
+  };
   const scroller = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   useEffect(() => {
@@ -113,7 +119,7 @@ export function FlowView({ tickets: every, roles, showFinished, suggested = [], 
   useEffect(() => {
     if (pin === null || dialogOpen || !pageActive) return;
     const f = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented || document.querySelector('[role="listbox"], [role="menu"], [role="dialog"]')) return;
+      if (e.key !== "Escape" || e.defaultPrevented || (e.target as Element | null)?.closest?.("input") || document.querySelector('[role="listbox"], [role="menu"], [role="dialog"]')) return;
       e.preventDefault();
       setPicked(null);
     };
@@ -143,7 +149,7 @@ export function FlowView({ tickets: every, roles, showFinished, suggested = [], 
   if (tickets.length === 0) return <div className="flex min-h-0 flex-1 flex-col"><p className="m-0 px-8 text-text-tertiary">{every.length === 0 ? "No tickets yet." : "Every chain is finished."}</p></div>;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-    <div ref={scroller} onClick={(e) => { if (!(e.target as Element).closest("[data-ticket]")) setPicked(null); }} className="flex min-h-0 flex-1 overflow-auto pr-8 pb-6"> {/* no padding on the left: the frozen column is the left edge of the scroll area, so nothing shows beside it */}
+    <div ref={scroller} onClick={(e) => { if (!(e.target as Element).closest("[data-ticket], [data-chain-name], input")) setPicked(null); }} className="flex min-h-0 flex-1 overflow-auto pr-8 pb-6"> {/* no padding on the left: the frozen column is the left edge of the scroll area, so nothing shows beside it */}
       <div className="relative shrink-0" style={{ width: lay.width, height: lay.height, zoom: scale }}>
         {lay.lanes.map((l, i) => {
           const role = roles.find((r) => r.id === l.id);
@@ -161,7 +167,18 @@ export function FlowView({ tickets: every, roles, showFinished, suggested = [], 
           <div className="sticky left-0 z-40 flex h-full items-center border-r border-line-subtle bg-ground pl-8 text-[14px] leading-5 font-bold" style={{ width: LABEL }}>Chain</div>
           {lay.blocks.map((b, i) => (
             <div key={i} className="absolute top-0 h-full" style={{ left: b.x, width: b.width }}>
-              <span className="sticky block w-fit max-w-full truncate pt-[9px] text-[14px] leading-5 font-bold" style={{ left: LABEL + 14 }} title={b.label}>{b.label}</span>
+              {b.start && naming?.start === b.start ? (
+                <span className="sticky block w-fit max-w-full pt-[5px]" style={{ left: LABEL + 14 }}>
+                  <input autoFocus aria-label="The chain's name" maxLength={80} value={naming.draft} onChange={(e) => setNaming({ ...naming, draft: e.target.value, error: "" })} onFocus={(e) => e.currentTarget.select()}
+                    onKeyDown={(e) => { if (e.key === "Enter") void rename(); else if (e.key === "Escape") { e.stopPropagation(); setNaming(null); } }} onBlur={() => void rename()}
+                    style={{ ...font, width: Math.min(Math.max(b.width - 8, 160), 360) }} className="h-7 border border-accent bg-surface-1 px-2 text-[14px] leading-5 font-bold" />
+                  {naming.error && <span role="alert" className="block text-[12px] leading-4 text-state-left">{naming.error}</span>}
+                </span>
+              ) : b.start ? (
+                <button type="button" data-chain-name={b.start} style={{ ...font, left: LABEL + 14, fontWeight: 700, color: "inherit" }} className="sticky block w-fit max-w-full cursor-pointer truncate border-0 bg-transparent p-0 pt-[9px] text-left text-[14px] leading-5 font-bold hover:underline" title={`${b.label}. Click to rename this chain.`} onClick={() => setNaming({ start: b.start, draft: b.label, error: "" })}>{b.label}</button>
+              ) : (
+                <span className="sticky block w-fit max-w-full truncate pt-[9px] text-[14px] leading-5 font-bold" style={{ left: LABEL + 14 }} title={b.label}>{b.label}</span>
+              )}
             </div>
           ))}
         </div>

@@ -45,20 +45,21 @@ export function finishedChains(tickets: { id: string; status: string }[], edges:
   return hide;
 }
 
-export type Chain = { /** the first ticket of the chain, which names it; empty for the group of tickets with no arrow */ start: string; ids: string[]; linked: boolean };
+export type Chain = { /** the first ticket of the chain; empty for the group of tickets with no arrow */ start: string; /** the chain's name: the one its tickets carry, else the title of its first ticket; "Not linked" for the group with no arrow */ name: string; ids: string[]; linked: boolean };
 
 /**
  * The chains of the flow, in the order they are drawn left to right: a chain is the tickets joined by arrows (either direction). A chain with work still going comes before a finished one, and the
  * older chain before the newer (by its lowest ticket number). The tickets with no arrow at all are one group at the very end, so they do not take a column each. A chain with two first tickets
  * is named by the lowest-numbered one.
  */
-export function flowChains(tickets: { id: string; status: string }[], edges: Edge[]): Chain[] {
+export function flowChains(tickets: { id: string; status: string; title?: string; workflow?: string }[], edges: Edge[]): Chain[] {
   const next: Record<string, string[]> = {};
   const hasIn = new Set<string>();
   edges.forEach((e) => { (next[e.from] ??= []).push(e.to); (next[e.to] ??= []).push(e.from); hasIn.add(e.to); });
   const status = Object.fromEntries(tickets.map((t) => [t.id, t.status]));
   const seen = new Set<string>();
   const chains: Chain[] = [];
+  const byId = Object.fromEntries(tickets.map((t) => [t.id, t]));
   const loose: string[] = [];
   for (const t of [...tickets].sort((a, b) => a.id.localeCompare(b.id))) {
     if (seen.has(t.id)) continue;
@@ -67,11 +68,14 @@ export function flowChains(tickets: { id: string; status: string }[], edges: Edg
     while (todo.length) { const id = todo.pop()!; ids.push(id); for (const n of next[id] ?? []) if (!seen.has(n) && n in status) { seen.add(n); todo.push(n); } }
     ids.sort();
     if (ids.length === 1 && !(next[ids[0]]?.length)) { loose.push(ids[0]); continue; }
-    chains.push({ start: ids.find((id) => !hasIn.has(id)) ?? ids[0], ids, linked: true });
+    const start = ids.find((id) => !hasIn.has(id)) ?? ids[0];
+    // the name the chain was given (every ticket of it carries it): the first ticket's, else the first other ticket that has one, else the first ticket's title (the same rule as `chains` in `tickets.rs`)
+    const name = [start, ...ids].map((id) => (byId[id]?.workflow ?? "").trim()).find((w) => w) || (byId[start]?.title ?? "").trim() || start;
+    chains.push({ start, name, ids, linked: true });
   }
   const going = (c: Chain) => (c.ids.some((id) => status[id] !== "done") ? 0 : 1);
   chains.sort((a, b) => going(a) - going(b) || a.ids[0].localeCompare(b.ids[0]));
-  return loose.length ? [...chains, { start: "", ids: loose, linked: false }] : chains;
+  return loose.length ? [...chains, { start: "", name: "Not linked", ids: loose, linked: false }] : chains;
 }
 
 /**

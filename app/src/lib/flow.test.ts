@@ -48,3 +48,12 @@ test("a ticket waits for the tickets that hand off to it until they are in Revie
   assert.deepEqual(waitingFor(all, all[5]), [{ id: "T-0005", status: "review" }], "a workflow step needs the one before it Done, not only in Review");
   assert.deepEqual(waitingFor(all, { ...all[1], status: "in-progress" }), [], "a ticket already started is not held again");
 });
+
+test("a chain's name is the one its tickets carry, else the title of its first ticket, and a group with no arrow is called Not linked", () => {
+  const tk = (id: string, title: string, workflow: string, hands: string[] = []) => ({ id, status: "ready", title, workflow, hands_off_to: hands, blocked_by: [] as string[] });
+  const all = [tk("T-0001", "Retest TMB", "", ["T-0002"]), tk("T-0002", "Retest PTN", ""), tk("T-0003", "Write", "", ["T-0004"]), tk("T-0004", "Build", "Launch pages"), tk("T-0005", "Alone", "")];
+  const chains = flowChains(all, flowEdges(all));
+  assert.deepEqual(chains.map((c) => c.name), ["Retest TMB", "Launch pages", "Not linked"], "the title of the first ticket until a name is given; a name carried by any ticket wins");
+  const named = all.map((t) => (t.id <= "T-0002" ? { ...t, workflow: "Retest TMB and PTN", title: "Edited title" } : t));
+  assert.equal(flowChains(named, flowEdges(named))[0].name, "Retest TMB and PTN", "editing the first ticket's title does not rename a named chain");
+});

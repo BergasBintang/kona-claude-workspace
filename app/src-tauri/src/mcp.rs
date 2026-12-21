@@ -73,6 +73,7 @@ pub fn chain_note_id(c: &tickets::Chain) -> String { slug(&format!("chain {}", c
 
 /// The chain a ticket is in, from the tickets of the project (None for a ticket with no arrow).
 pub fn chain_of(project: &Path, ticket_id: &str) -> Option<tickets::Chain> {
+    tickets::name_chains(&tickets::dir(project)); // a chain always has its own name before a note is made for it
     tickets::chains(&tickets::list(&tickets::dir(project))).into_iter().find(|c| c.ids.iter().any(|i| i == ticket_id))
 }
 
@@ -93,6 +94,30 @@ pub fn ensure_chain_note(project: &Path, c: &tickets::Chain) -> Option<String> {
     brain::save(project, &id, &text).ok()?;
     brain::regenerate_indexes(project);
     Some(id)
+}
+
+/// Give the chain of a ticket a new name. Its note follows: the note keeps its words and takes the new title, under the id the new name makes. A note the owner edited, or one whose new id is
+/// taken, stays as it is (the answer says so). Returns what to tell the one who asked.
+pub fn rename_chain(project: &Path, ticket_id: &str, name: &str, who: &str) -> Result<String, String> {
+    let old = tickets::rename_chain(&tickets::dir(project), ticket_id, name, who)?;
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    if old.name == name { return Ok(format!("The chain is already called \"{name}\".")); }
+    let from = chain_note_id(&old);
+    let to = chain_note_id(&tickets::Chain { name: name.clone(), ids: old.ids.clone(), finished: old.finished });
+    let path = brain::dir(project).join(format!("{from}.md"));
+    let Ok(text) = std::fs::read_to_string(&path) else { return Ok(format!("The chain is now called \"{name}\". It had no note yet.")); };
+    let (meta, _) = brain_search::front_matter(&text);
+    if meta.get("source").map(String::as_str) != Some("agent") || meta.contains_key("edited_by") { return Ok(format!("The chain is now called \"{name}\". Its note was edited by the owner, so it keeps its old title.")); }
+    if from == to { return Ok(format!("The chain is now called \"{name}\".")); }
+    if !brain::valid_id(&to) || brain::dir(project).join(format!("{to}.md")).exists() { return Ok(format!("The chain is now called \"{name}\". Its note keeps the old name, because a note called {to} is already there.")); }
+    // the topic the note was grouped under is the old name too (clean_topic, at most 40 letters): it follows
+    let (old_topic, new_topic) = (brain::clean_topic(&old.name), brain::clean_topic(&name));
+    let text = if old_topic.is_empty() { text } else { text.replacen(&format!("topic: {old_topic}\n"), &if new_topic.is_empty() { String::new() } else { format!("topic: {new_topic}\n") }, 1) };
+    let moved = text.replacen(&format!("title: Chain: {}", old.name), &format!("title: Chain: {name}"), 1).replacen(&format!("# Chain: {}", old.name), &format!("# Chain: {name}"), 1);
+    brain::save(project, &to, &moved)?;
+    brain::delete(project, &from)?;
+    brain::regenerate_indexes(project);
+    Ok(format!("The chain is now called \"{name}\", and its note is now {to}."))
 }
 
 /// What a session on a ticket of a chain is told about the chain's note (None when the ticket is in no chain).
@@ -468,11 +493,12 @@ fn list_connections(ctx: &Ctx) -> String {
 
 /// The chains on the Board's Flow page, with the names the owner sees there. Read only. A worker names a chain by this name when it talks about work that is handed on.
 fn list_chains(ctx: &Ctx) -> String {
+    tickets::name_chains(&ctx.dir);
     let all = tickets::list(&ctx.dir);
     let chains = tickets::chains(&all);
     if chains.is_empty() { return "No ticket in this project is linked to another one, so there are no chains yet. A chain is made when a ticket hands off to another (hands_off_to) or waits for another.".into(); }
     let going = chains.iter().filter(|c| !c.finished).count();
-    let mut out = vec![format!("{} chains on the Flow page, {} still going. A chain is the tickets joined by arrows (hands off to, or waits for); its name is the workflow, or else the title, of its first ticket. Say the chain's name when you talk about it.", chains.len(), going)];
+    let mut out = vec![format!("{} chains on the Flow page, {} still going. A chain is the tickets joined by arrows (hands off to, or waits for); its name is kept (every ticket of it carries it) and stays when a ticket's title changes. If a chain's name does not say what the chain is for, for example it holds two jobs, give it a better one with name_chain. Say the chain's name when you talk about it.", chains.len(), going)];
     for c in &chains {
         out.push(format!("\nChain \"{}\"{}", c.name, if c.finished { " (finished: every ticket is done)" } else { "" }));
         for id in &c.ids {
@@ -500,6 +526,8 @@ fn tools() -> Value {
          "inputSchema": {"type": "object", "properties": {}}},
         {"name": "list_chains", "description": "The chains of tickets on the Board's Flow page, by the names the owner sees there: each chain's name, its tickets in the order work is handed on, who does each, its status and whether a handoff is written. Use it to say which chain a ticket belongs to, and call a chain by its name when you talk to the owner.",
          "inputSchema": {"type": "object", "properties": {}}},
+        {"name": "name_chain", "description": "Give a chain of tickets a better name, when its name does not say what the whole chain is for (for example it was named after its first ticket but the chain does two jobs). Every ticket of the chain carries the name, and the chain's note takes the new title. Name the whole job in a few plain words, at most 80 letters; do not rename a chain whose name is already right.",
+         "inputSchema": {"type": "object", "properties": {"ticket": {"type": "string", "description": "Any ticket of the chain, for example T-0012"}, "name": {"type": "string", "description": "The chain's new name"}}, "required": ["ticket", "name"]}},
         {"name": "list_connections", "description": "The tool servers (MCP) Kona knows for this project, as the owner's Connections screen (Access tab) shows them: each one's name, whether this project has it itself or it is only in Kona's list, whether it is kept in Kona (and which version), whether it is used in this project, which people may use it, and how it started in each person's open conversation (connected, could not start, still starting). Read only: only the owner switches servers on or off. Use it instead of `claude mcp list`, which does not show what Kona allows.",
          "inputSchema": {"type": "object", "properties": {}}},
         {"name": "get_ticket", "description": "Read one ticket in full: description, done-when text, next step, sessions and history.",
@@ -577,6 +605,7 @@ fn line(ctx: &Ctx, t: &Ticket) -> String {
 fn full(ctx: &Ctx, t: &Ticket) -> String {
     let mut s = format!("{}\nStatus: {}\nRole: {}\nRaised by: {}\nNext: {}\nWaiting on the owner: {}\n", line(ctx, t), t.status,
         t.role.as_ref().and_then(|r| ctx.roles.iter().find(|x| &x.0 == r)).map(the).unwrap_or_else(|| "none".to_string()), t.raised_by, if t.next.is_empty() { "-" } else { &t.next }, if t.waiting { "yes" } else { "no" });
+    tickets::name_chains(&ctx.dir);
     if let Some(c) = tickets::chains(&tickets::list(&ctx.dir)).iter().find(|c| c.ids.contains(&t.id)) { s.push_str(&format!("Chain: {}\n", c.name)); }
     if !t.hands_off_to.is_empty() { s.push_str(&format!("Hands off to: {}\n", t.hands_off_to.join(", "))); }
     if !t.handoff.trim().is_empty() { s.push_str(&format!("Handoff:\n{}\n", t.handoff)); }
@@ -599,6 +628,7 @@ fn call(ctx: &Ctx, name: &str, a: &Value) -> Result<String, String> {
         "list_team" => Ok(list_team(ctx)),
         "list_connections" => Ok(list_connections(ctx)),
         "list_chains" => Ok(list_chains(ctx)),
+        "name_chain" => rename_chain(&ctx.project, &text_of(a, "ticket").unwrap_or_default(), &text_of(a, "name").unwrap_or_default(), &ctx.who),
         "get_ticket" => Ok(full(ctx, &tickets::get(&ctx.dir, &text_of(a, "id").unwrap_or_default())?)),
         "create_ticket" => {
             let status = text_of(a, "status");
@@ -635,7 +665,7 @@ fn call(ctx: &Ctx, name: &str, a: &Value) -> Result<String, String> {
             let t = tickets::update(&ctx.dir, &id, Patch {
                 title: text_of(a, "title"), description: text_of(a, "description"), acceptance: text_of(a, "done_when"), status, role,
                 next: text_of(a, "next"), waiting: a.get("waiting").and_then(Value::as_bool), note: text_of(a, "note"), own_copy: None, blocked_by: None,
-                hands_off_to: a.get("hands_off_to").and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect()), handoff: text_of(a, "handoff"),
+                hands_off_to: a.get("hands_off_to").and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect()), handoff: text_of(a, "handoff"), workflow: None,
             }, &ctx.who)?;
             Ok(format!("Updated. {}", line(ctx, &t)))
         }
@@ -1180,6 +1210,46 @@ See [[refund-policy]].", "topic": "Plan"})).unwrap();
         c.ticket = loose.id.clone();
         save_note(&c, &json!({"title": "Backups", "body": "Daily, see [[hosting-costs]]."})).unwrap();
         let _ = a;
+    }
+
+    #[test]
+    fn a_chain_keeps_its_name_when_a_title_changes_and_naming_it_moves_its_note() {
+        let mut c = ctx("chainname");
+        let b = tickets::create(&c.dir, NewTicket { title: "Retest Rasionalisasi PTN".into(), ..Default::default() }, "test").unwrap();
+        let a = tickets::create(&c.dir, NewTicket { title: "TMB QR folder: retest every step and compare with the earlier results and the LMS".into(), hands_off_to: vec![b.id.clone()], ..Default::default() }, "test").unwrap();
+        let loose = tickets::create(&c.dir, NewTicket { title: "Alone".into(), ..Default::default() }, "test").unwrap();
+        // the first look gives the chain a name of its own, cut at a word, in every ticket of it, and a ticket with no arrow gets none
+        assert!(list_chains(&c).contains("Chain \"TMB QR folder: retest every step and compare with the earlier results and the"), "{}", list_chains(&c));
+        assert!(!tickets::get(&c.dir, &a.id).unwrap().workflow.contains("LMS"), "cut at a word");
+        assert_eq!(tickets::get(&c.dir, &b.id).unwrap().workflow, tickets::get(&c.dir, &a.id).unwrap().workflow);
+        assert!(tickets::get(&c.dir, &loose.id).unwrap().workflow.is_empty());
+        // editing the first ticket's title does not rename the chain, and so does not make a second note
+        let kept = tickets::get(&c.dir, &a.id).unwrap().workflow;
+        tickets::update(&c.dir, &a.id, tickets::Patch { title: Some("Something else".into()), ..Default::default() }, "test").unwrap();
+        assert_eq!(chain_of(&c.project, &b.id).unwrap().name, kept);
+        // a worker names it for the whole job: the note moves and takes the new title, with its lines
+        c.ticket = b.id.clone();
+        let old_id = chain_note_prompt(&c.project, &b.id).unwrap();
+        assert!(old_id.contains("chain-tmb-qr-folder"), "{old_id}");
+        let old_note = brain::dir(&c.project).join(format!("{}.md", chain_note_id(&chain_of(&c.project, &b.id).unwrap())));
+        std::fs::write(&old_note, std::fs::read_to_string(&old_note).unwrap().replace("## Findings\n", "## Findings\n- T-0002: the footer is missing.\n")).unwrap();
+        let said = call(&c, "name_chain", &json!({"ticket": b.id, "name": "Retest TMB and Rasionalisasi PTN"})).unwrap();
+        assert!(said.contains("chain-retest-tmb-and-rasionalisasi-ptn"), "{said}");
+        assert!(!old_note.exists(), "the old note is gone, not left beside the new one");
+        let moved = note(&c, "chain-retest-tmb-and-rasionalisasi-ptn");
+        assert!(moved.contains("title: Chain: Retest TMB and Rasionalisasi PTN") && moved.contains("the footer is missing"), "{moved}");
+        assert!(moved.contains("topic: Retest TMB and Rasionalisasi PTN") && !moved.contains("topic: TMB QR"), "the topic follows the name: {moved}");
+        assert_eq!(tickets::get(&c.dir, &a.id).unwrap().workflow, "Retest TMB and Rasionalisasi PTN");
+        assert_eq!(tickets::get(&c.dir, &b.id).unwrap().workflow, "Retest TMB and Rasionalisasi PTN");
+        // a ticket with no arrow cannot name a chain, and a name that is too long or empty is refused
+        assert!(call(&c, "name_chain", &json!({"ticket": loose.id, "name": "x"})).is_err());
+        assert!(call(&c, "name_chain", &json!({"ticket": a.id, "name": "  "})).is_err());
+        assert!(call(&c, "name_chain", &json!({"ticket": a.id, "name": "x".repeat(81)})).is_err());
+        // a ticket linked into a named chain takes its name
+        let n = tickets::create(&c.dir, NewTicket { title: "A third step".into(), ..Default::default() }, "test").unwrap();
+        tickets::update(&c.dir, &b.id, tickets::Patch { hands_off_to: Some(vec![n.id.clone()]), ..Default::default() }, "test").unwrap();
+        assert_eq!(chain_of(&c.project, &n.id).unwrap().name, "Retest TMB and Rasionalisasi PTN");
+        assert_eq!(tickets::get(&c.dir, &n.id).unwrap().workflow, "Retest TMB and Rasionalisasi PTN");
     }
 
     #[test]

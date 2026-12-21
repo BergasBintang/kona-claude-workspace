@@ -2,7 +2,7 @@
 // core. Agents raise and update cards through the built-in tool server, so the board polls every two seconds while it is open.
 // Agents may move a card up to Review; only the owner moves one to Done (the core and the tool server both enforce that for agents).
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createTicket, linkSuggest, listTickets, removeTicket, roleLabel, updateTicket, worktreeStatus, type Project, type Role, type TicketView, type WorktreeStatus } from "../lib/api";
+import { createTicket, linkSuggest, listTickets, removeTicket, renameChain, roleLabel, updateTicket, worktreeStatus, type Project, type Role, type TicketView, type WorktreeStatus } from "../lib/api";
 import { dollars, type State } from "../lib/sessions";
 import { Button, Glyph, RoleMark } from "./ui";
 import { IconButton } from "./Icon";
@@ -330,7 +330,7 @@ export function Board({ project, roles, state, view, onFail, onStart, onOpenSess
       </div>
       {error && <div className="mx-8 mb-2 flex items-start gap-2.5 text-[13px] leading-5 text-state-left"><Glyph state="left" size={16} /> {error}</div>}
       {tickets === null && !error && <p className="m-0 px-8 text-text-tertiary">Reading the tickets…</p>}
-      {tickets !== null && view === "flow" && <FlowView tickets={tickets} roles={roles} showFinished={showFinished} zoom={flowZoom} onFit={setFlowFit} dialogOpen={openId !== null} suggested={suggest?.stage === "ready" ? suggest.items.filter((i) => suggest.ticked.includes(`${i.from}>${i.to}`)) : []} onOpen={(id) => setOpenId(id)} />}
+      {tickets !== null && view === "flow" && <FlowView tickets={tickets} roles={roles} showFinished={showFinished} zoom={flowZoom} onFit={setFlowFit} dialogOpen={openId !== null} suggested={suggest?.stage === "ready" ? suggest.items.filter((i) => suggest.ticked.includes(`${i.from}>${i.to}`)) : []} onOpen={(id) => setOpenId(id)} onRename={async (id, name) => { await renameChain(project.id, id, name); load(); }} />}
       {tickets !== null && view === "kanban" && (
         <div className="flex min-h-0 flex-1 gap-3 overflow-x-auto px-8 pb-6">
           {COLUMNS.map((c) => (

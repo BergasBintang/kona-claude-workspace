@@ -111,6 +111,8 @@ export const linkSuggest = (projectId: string, accountId: string | null, prompt:
 export const noteCheck = (projectId: string, accountId: string | null, prompt: string) => invoke<string>("note_check", { projectId, accountId, prompt });
 export const createTicket = (projectId: string, n: { title: string; description?: string; acceptance?: string; role?: string | null; status?: string; next?: string; own_copy?: string; hands_off_to?: string[]; workflow?: string }) => invoke<Ticket>("create_ticket", { projectId, new: n });
 export const updateTicket = (projectId: string, id: string, patch: TicketPatch) => invoke<Ticket>("update_ticket", { projectId, id, patch });
+/** Give the chain a ticket is in a new name; answers what happened in words (its note follows). */
+export const renameChain = (projectId: string, ticketId: string, name: string) => invoke<string>("rename_chain", { projectId, ticketId, name });
 export const removeTicket = (projectId: string, id: string) => invoke<void>("remove_ticket", { projectId, id });
 export const getPersona = () => invoke<Persona>("get_persona");
 export const savePersona = (persona: Persona) => invoke<Persona>("save_persona", { persona });

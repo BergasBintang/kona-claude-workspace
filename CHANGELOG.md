@@ -2,6 +2,16 @@
 
 Newest first. How versions are named: `docs/VERSIONING.md`.
 
+## 0.66.0, 2026-12-21
+
+Every chain on the Flow page has a name of its own that stays put, you can rename it with a click, and a worker can rename it too. The chain's note follows the name.
+
+- **A chain's name is kept.** Until now a chain was named by its first ticket's title, worked out each time, so editing that title, or adding a ticket in front, renamed the chain and left its note behind under the old name. Now the name is written into every ticket of the chain (the ticket's existing `workflow` line). The first time Kona sees a chain with no name it writes the first ticket's title there, cut at a word to 80 letters or fewer, and a ticket you link into a named chain takes the chain's name. A ticket with no arrow is in no chain and gets none. Chains that already exist get their name the first time the Board opens, and each ticket's history says so.
+- **Rename a chain on the Flow page.** Click the chain's name at the top of its columns, type, press Enter. Esc leaves it. The name goes into every ticket of the chain, and the chain's note moves with it: the same words, the new title, the new topic and the new id, and the old note is removed. A note you edited yourself, or one whose new id is already taken, stays as it is and Kona says so.
+- **A worker can rename a chain.** A new tool, `name_chain`, takes any ticket of the chain and a name (at most 80 letters). Every worker's prompt now says to use it when a chain's name does not say what the whole chain is for, for example when the chain does two jobs but is named after its first ticket.
+- **Proof.** 478 JS tests and 217 Rust tests passed (new: the name rule on both sides, a name kept when a title changes, a rename that moves the note and its topic). In a real debug window on a throwaway project (two scripts, every check passed, with screenshots): the first name, the name kept after a title edit, the click, the box, Esc, Enter, the tickets and their history, the note moving with its words, and the box in a 875 px and a 487 px window. In a real conversation with a Haiku worker told to name a two-job chain: it called `name_chain`, both tickets carried the new name and the chain still had one note with the new title.
+- **Not checked.** A worker renaming a chain **on its own**: asked only a plain question about a chain that does two jobs, a Haiku worker read the name as fine and did not rename it (one try, made-up tickets). So renaming is by you, or by a worker when asked. Also not checked: two chains merging (the first ticket's name wins, and the other chain's note stays under its old name), the Flow page in a window narrower than 487 px, and the installed program (the debug window was used).
+
 ## 0.65.0, 2026-12-21
 
 Moving a ticket to Done now does the merge and the clean-up for you in one window, a chain keeps one note instead of many, and more notices are toasts.

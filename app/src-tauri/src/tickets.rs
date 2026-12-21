@@ -87,6 +87,8 @@ pub struct Patch {
     /// the whole list of tickets that carry on from this one
     pub hands_off_to: Option<Vec<String>>,
     pub handoff: Option<String>,
+    /// the name of the chain this ticket is in (every ticket of a chain carries the same one)
+    pub workflow: Option<String>,
 }
 
 /// Local date and time as `2026-10-27 21:40`, asked of the SQLite already bundled (no time library needed).
@@ -327,6 +329,11 @@ pub fn update(dir: &Path, id: &str, p: Patch, who: &str) -> Result<Ticket, Strin
         }
         if b != t.hands_off_to { said.push(if b.is_empty() { format!("no longer hands off to another ticket, said {who}") } else { format!("now hands off to {} by {who}", b.join(", ")) }); t.hands_off_to = b; }
     }
+    if let Some(w) = p.workflow {
+        let w = one_line(&w);
+        if w.chars().count() > CHAIN_NAME_MAX { return Err(format!("A chain's name is at most {CHAIN_NAME_MAX} letters")); }
+        if w != t.workflow { said.push(if w.is_empty() { format!("chain name cleared by {who}") } else { format!("chain named \"{w}\" by {who}") }); t.workflow = w; }
+    }
     if let Some(h) = p.handoff { check_text("handoff", &h, 6_000)?; if h.trim() != t.handoff { said.push(format!("handoff written by {who}")); t.handoff = h.trim().to_string(); } }
     if let Some(n) = p.note {
         let n = one_line(&n);
@@ -445,8 +452,11 @@ pub fn why_not_yet(dir: &Path, id: &str) -> Option<String> {
     Some(format!("{id} cannot start yet: it waits for {names}. A ticket starts when the tickets before it are in Review or Done, so their handoff notes are written."))
 }
 
-/// A chain of the Board's Flow page: the tickets joined by arrows (hands off to, or waits for), in either direction. Its name is what the Flow page shows over it:
-/// the workflow or the title of its first ticket (the lowest-numbered one that nothing hands off to). Same rule as `flowChains` in `src/lib/flow.ts`.
+/// The longest name a chain can have.
+pub const CHAIN_NAME_MAX: usize = 80;
+
+/// A chain of the Board's Flow page: the tickets joined by arrows (hands off to, or waits for), in either direction. Its name is what the Flow page shows over it: the name it was given
+/// (the `workflow` its tickets carry; see `name_chains` and `rename_chain`), else the title of its first ticket (the lowest-numbered one that nothing hands off to). Same rule as `flowChains` in `src/lib/flow.ts`.
 pub struct Chain { pub name: String, pub ids: Vec<String>, pub finished: bool }
 
 /// The chains of these tickets, the ones with work going first, then by lowest ticket number. A ticket with no arrow at all is in no chain. The ids of a chain are in the order work is handed on.
@@ -482,7 +492,8 @@ pub fn chains(all: &[Ticket]) -> Vec<Chain> {
         ids.sort();
         let start = ids.iter().find(|i| !edges.iter().any(|e| e.1 == **i)).copied().unwrap_or(ids[0]);
         let first = by_id[start];
-        let name = if first.workflow.trim().is_empty() { first.title.clone() } else { first.workflow.clone() };
+        // the name the chain was given (every ticket of it carries it): the first ticket's, else the first other ticket that has one, else the first ticket's title
+        let name = std::iter::once(start).chain(ids.iter().copied()).map(|i| by_id[i].workflow.trim()).find(|w| !w.is_empty()).map(str::to_string).unwrap_or_else(|| first.title.clone());
         let finished = ids.iter().all(|i| by_id[i].status == "done");
         let mut ordered = ids.clone();
         ordered.sort_by_key(|i| (level(i, &edges, &mut memo, &mut HashSet::new()), *i));
@@ -524,6 +535,40 @@ fn slashes(p: &str) -> String {
 pub fn copy_read_rules(main_folder: &str) -> Vec<String> {
     let main = slashes(main_folder);
     vec![format!("Read({main}/.kona/mockups/**)"), format!("Read({main}/.kona/role-plugins/**)")]
+}
+
+/// A title cut at a word to at most `CHAIN_NAME_MAX` letters, for the name a chain gets when nobody gave it one.
+fn auto_name(title: &str) -> String {
+    let t = one_line(title);
+    if t.chars().count() <= CHAIN_NAME_MAX { return t; }
+    let cut: String = t.chars().take(CHAIN_NAME_MAX).collect();
+    let at = cut.rfind(' ').filter(|i| *i > CHAIN_NAME_MAX / 2).unwrap_or(cut.len());
+    cut[..at].trim_end_matches([',', ':', ';', '-', ' ']).to_string()
+}
+
+/// Every chain has a name of its own that stays when a ticket's title is edited or a ticket is added in front: a chain none of whose tickets carries one gets the title of its first ticket
+/// (cut at a word) written into all its tickets, and a ticket linked into a named chain takes the chain's name. A ticket with no arrow is in no chain and gets nothing. Writes only what is missing.
+pub fn name_chains(dir: &Path) {
+    let all = list(dir);
+    for c in chains(&all) {
+        let named = all.iter().any(|t| c.ids.contains(&t.id) && !t.workflow.trim().is_empty());
+        let fill = if named { c.name.clone() } else { auto_name(&c.name) };
+        for id in &c.ids {
+            if all.iter().find(|t| &t.id == id).is_some_and(|t| t.workflow.trim().is_empty()) {
+                let _ = update(dir, id, Patch { workflow: Some(fill.clone()), ..Default::default() }, "Kona");
+            }
+        }
+    }
+}
+
+/// Give a chain its name: every ticket of it carries the same one. The ticket may be any of the chain; a ticket with no arrow is in no chain. Returns the chain as it was before (with its old name).
+pub fn rename_chain(dir: &Path, ticket_id: &str, name: &str, who: &str) -> Result<Chain, String> {
+    let name = one_line(name);
+    if name.is_empty() { return Err("A chain needs a name".into()); }
+    if name.chars().count() > CHAIN_NAME_MAX { return Err(format!("A chain's name is at most {CHAIN_NAME_MAX} letters")); }
+    let c = chains(&list(dir)).into_iter().find(|c| c.ids.iter().any(|i| i == ticket_id)).ok_or("That ticket is in no chain: it has no arrow to another ticket")?;
+    for id in &c.ids { update(dir, id, Patch { workflow: Some(name.clone()), ..Default::default() }, who)?; }
+    Ok(c)
 }
 
 #[cfg(test)]
