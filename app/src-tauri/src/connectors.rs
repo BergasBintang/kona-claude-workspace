@@ -202,6 +202,16 @@ pub fn definition_of(base: &Path, config_dir: Option<&str>, folder: &Path, name:
     found_here(config_dir, folder).into_iter().find(|(n, _, _)| n == name).map(|(_, _, d)| d).or_else(|| load_list(base).servers.get(name).map(|e| e.def.clone()))
 }
 
+/// The check before Kona adds a web address (a remote tool server): a name Claude Code accepts, and an https address with nothing in it that looks like a key or a login.
+pub fn check_web(name: &str, url: &str) -> Result<(), String> {
+    if !clean_name(name) { return Err(format!("\"{name}\" is not a valid name. Use letters, digits, - _ . only.")); }
+    let rest = url.strip_prefix("https://").ok_or("The address must start with https://")?;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || url.chars().any(char::is_whitespace) { return Err("That is not a web address".into()); }
+    if authority.contains('@') || url.contains('?') { return Err("Leave out a login or a key in the address (anything after @ or ?). A server that needs one signs in through the browser.".into()); }
+    Ok(())
+}
+
 /// Take a connector out of Kona's list. One the project (or the account) has itself would be found again at once, so that one is refused and the owner is told where it lives.
 pub fn remove(base: &Path, config_dir: Option<&str>, folder: &Path, name: &str) -> Result<(), String> {
     if let Some((_, source, _)) = found_here(config_dir, folder).into_iter().find(|(n, _, _)| n == name) {
@@ -234,6 +244,16 @@ pub fn session_servers(base: &Path, config_dir: Option<&str>, folder: &Path, rol
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_web_address_is_added_only_as_plain_https_with_no_key_in_it() {
+        assert!(check_web("notion", "https://mcp.notion.com/mcp").is_ok());
+        assert!(check_web("notion", "http://mcp.notion.com/mcp").is_err());
+        assert!(check_web("notion", "https://user:secret@mcp.example.com").is_err());
+        assert!(check_web("notion", "https://mcp.example.com/mcp?key=abc").is_err());
+        assert!(check_web("not ion", "https://mcp.example.com").is_err());
+        assert!(check_web("notion", "https://").is_err());
+    }
 
     fn temp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("kona-test-mcp-{name}-{}", std::process::id()));

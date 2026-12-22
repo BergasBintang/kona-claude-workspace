@@ -2,6 +2,15 @@
 
 Newest first. How versions are named: `docs/VERSIONING.md`.
 
+## 0.68.0, 2026-12-23
+
+A web-address tool server (for example Notion) can be added from Kona, and the workers no longer invent buttons for it.
+
+- **Add a web address.** On the Connections screen, Access tab, the MCP tools heading has a new button. It asks for a name and an https address, then asks Claude Code to add it (`claude mcp add`) in the project's folder under the project's own account, so the server lands in the settings Kona reads for that project and shows as a card, off until you switch it on. An address with a login or a key in it (`@` or `?`) is refused. A server that needs a browser sign-in is signed in with `/mcp` inside Claude Code; the dialog says so. Kona does not do that sign-in itself.
+- **What the workers are told.** Every worker's starting text and the `list_connections` reply now say that Kona has no sign-in button for a tool server, that the Servers section is for SSH machines, and that a missing server is asked of the owner (Add a web address). Before this a worker made up steps ("choose Sign in") that did not exist. A conversation that began before this version keeps its old text.
+- **Proof.** 478 JS tests and 218 Rust tests passed (4 ignored), and the type check is clean. One new test covers the address check.
+- **Not checked.** The new button and dialog were not opened in a real window (the two boxes may need styling). Adding a server from the button was not tried end to end, and it is not known that a server added this way, then signed in, works inside Kona's own conversations.
+
 ## 0.67.0, 2026-12-22
 
 A project can have a subheading, a second line under its name, like "IT Solution" under "Fabrica".

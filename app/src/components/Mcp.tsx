@@ -1,9 +1,9 @@
 // The MCP section of a project's Access page (decision 102). An MCP tool is a small program (or a web address) that gives a person new abilities, like shadcn's component search.
 // Kona keeps one list for all projects: whatever one project (or the account) has shows here in every project, OFF. A project uses a tool only after you switch it on here, and then
-// only the people you tick can use it. Switching it off keeps the ticks. There is no Add button: a person adds a tool the way Claude Code does (claude mcp add, or the project's
+// only the people you tick can use it. Switching it off keeps the ticks. A web address is added with the Add a web address button (it runs claude mcp add for this account); a program is added the way Claude Code does (claude mcp add, or the project's
 // .mcp.json) and it appears. Each card says how the tool went in the open conversations (connected, could not start, not in that conversation yet).
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { mcpCatalog, mcpKeep, mcpLatest, mcpRemove, mcpSetOn, mcpSetRoles, mcpUninstall, mcpUpdate, type McpRow, type Project, type Role, type RoleKit } from "../lib/api";
+import { mcpAddWeb, mcpCatalog, mcpKeep, mcpLatest, mcpRemove, mcpSetOn, mcpSetRoles, mcpUninstall, mcpUpdate, type McpRow, type Project, type Role, type RoleKit } from "../lib/api";
 import { mcpLines, type McpLine, type McpSession } from "../lib/mcpstatus";
 import { Button, Glyph, RoleMark, type GlyphState } from "./ui";
 import { Confirm } from "./Confirm";
@@ -35,6 +35,7 @@ export function Mcp({ project, roles, accountId, sessions, onKits }: { project: 
   const [up, setUp] = useState<McpRow | null>(null); // a tool about to be updated
   const [upAll, setUpAll] = useState(false); // every tool with a newer version, about to be updated
   const [un, setUn] = useState<McpRow | null>(null); // a kept tool about to be erased from Kona
+  const [adding, setAdding] = useState<{ name: string; url: string; busy: boolean } | null>(null); // the "Add a web address" dialog
 
   const load = useCallback(() => { mcpCatalog(accountId, project.folder).then(setRows).catch((e) => { setRows([]); setError(String(e)); }); }, [accountId, project.folder]);
   useEffect(() => { setRows(null); setError(null); load(); }, [load]);
@@ -44,6 +45,13 @@ export function Mcp({ project, roles, accountId, sessions, onKits }: { project: 
     for (const name of keptNames ? keptNames.split(",") : []) mcpLatest(name).then((v) => { if (live) setNewest((n) => ({ ...n, [name]: v })); }).catch(() => {});
     return () => { live = false; };
   }, [keptNames]);
+
+  const addWeb = async () => {
+    if (!adding) return;
+    setAdding({ ...adding, busy: true }); setError(null);
+    try { await mcpAddWeb(accountId, project.folder, adding.name.trim(), adding.url.trim()); setAdding(null); load(); }
+    catch (e) { setError(String(e)); setAdding((a) => a && { ...a, busy: false }); }
+  };
 
   const sorted = useMemo(() => rows && [...rows].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true })), [rows]); // A to Z, not in the order they were added
   const who = (id: string) => { const r = roles.find((x) => x.id === id); return r ? r.person || r.name : "A removed person"; };
@@ -137,12 +145,15 @@ export function Mcp({ project, roles, accountId, sessions, onKits }: { project: 
           <Help title="MCP tools">
             <p className="m-0">An MCP tool is a small program that gives a person new abilities, for example shadcn's search for components. Kona lists every tool it has found in any project.</p>
             <p className="m-0">A tool does nothing in {project.name} until you switch it on here, and then only the people you tick can use it. Switching it off keeps your ticks.</p>
-            <p className="m-0">A change reaches new conversations. One that is already open keeps what it started with. To add a tool, ask a person to run claude mcp add, or write it in the project's .mcp.json file.</p>
+            <p className="m-0">A change reaches new conversations. One that is already open keeps what it started with. To add a web address, press “Add a web address”. For a program, ask a person to run claude mcp add, or write it in the project's .mcp.json file.</p>
             <p className="m-0">“Remove” only takes a tool off Kona's list; nothing is uninstalled. “Uninstall” erases the copy Kona kept.</p>
             <p className="m-0">A tool that starts from an npm package is downloaded into Kona's own folder when you first switch it on, one copy for every project. Kona then tells you when a newer version exists, and “Update” switches to it only after the new one has started.</p>
           </Help>
         </h2>
+        <div className="flex items-center gap-3">
+        <Button variant="quiet" small onClick={() => setAdding({ name: "", url: "", busy: false })}>Add a web address</Button>
         {outdated.length > 1 && <Button variant="quiet" small disabled={busy !== null} onClick={() => setUpAll(true)}>{busy !== null ? "Updating…" : `Update all (${outdated.length})…`}</Button>}
+        </div>
       </div>
       {toMove.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
@@ -153,6 +164,13 @@ export function Mcp({ project, roles, accountId, sessions, onKits }: { project: 
       {rows === null && <p className="m-0 text-[14px] leading-5 text-text-tertiary">Looking…</p>}
       {rows?.length === 0 && !error && <p className="m-0 text-[14px] leading-5 text-text-secondary">None found yet.</p>}
       {sorted?.map(card)}
+      {adding && (
+        <Confirm title="Add a web address" confirmLabel="Add it" busy={adding.busy} disabled={!adding.name.trim() || !adding.url.trim()} onConfirm={() => void addWeb()} onCancel={() => setAdding(null)}>
+          <label className="flex flex-col gap-2"><span className={label}>Name</span><input value={adding.name} onChange={(e) => setAdding({ ...adding, name: e.target.value })} placeholder="notion" aria-label="Name" className="h-12 min-w-0 px-2 text-[15px] text-text placeholder:text-text-tertiary" /></label>
+          <label className="flex flex-col gap-2"><span className={label}>Address</span><input value={adding.url} onChange={(e) => setAdding({ ...adding, url: e.target.value })} placeholder="https://mcp.example.com/mcp" aria-label="Address" className="h-12 min-w-0 px-2 font-mono text-[15px] text-text placeholder:text-text-tertiary" /></label>
+          <p className="m-0">Kona asks Claude Code to add it for this account, so it shows here in every project, off until you switch it on. If it needs a sign-in, open Claude Code in the project folder, type /mcp, pick it and choose Authenticate.</p>
+        </Confirm>
+      )}
       {ask && (
         <Confirm title={`Use ${ask.name} in ${project.name}?`} confirmLabel={needsDownload(ask) ? "Download and use it" : "Use it here"} onConfirm={() => { const r = ask; setAsk(null); void (needsDownload(r) ? useIt(r) : setOn(r, true)); }} onCancel={() => setAsk(null)}>
           {needsDownload(ask) && <p className="m-0">Kona downloads the package “{ask.package}” once, into its own folder, and checks that it starts. Every project then runs that one copy, so no project needs its own. It can take a minute. If it does not start, nothing changes.</p>}

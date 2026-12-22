@@ -488,6 +488,7 @@ fn list_connections(ctx: &Ctx) -> String {
         None => "How each server started in the open conversations is not known just now (Kona's window has not said). The owner sees it on the Connections screen, Access tab.".into(),
     });
     out.push("A server that is only in Kona's list (\"In Kona's list\") does nothing until the owner switches it on here.".into());
+    out.push("Kona has no sign-in button for a tool server, and the Servers section of the Connections screen is for SSH machines, not tool servers. A web-address tool server is added by the owner with Add a web address in the MCP tools section (Connections, Access tab); a program is added with `claude mcp add` or the project's .mcp.json. A server that needs a browser sign-in (OAuth) is signed in with /mcp inside Claude Code. Do not tell the owner to press a button that is not there; say these steps and that you cannot do them.".into());
     out.join("\n")
 }
 
