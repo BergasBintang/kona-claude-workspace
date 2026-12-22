@@ -19,6 +19,9 @@ pub struct Project {
     /// the group the welcome page files it under (a plain word or two); none means "No group"
     #[serde(default)]
     pub group: Option<String>,
+    /// a second line under the name (a few words, like "IT Solution"); none means no second line
+    #[serde(default)]
+    pub subtitle: Option<String>,
     /// how many sessions may run at once in this project; none means the default of Settings on the welcome page
     #[serde(default)]
     pub max_sessions: Option<u32>,
@@ -61,8 +64,13 @@ pub fn norm(p: &Path) -> String {
 
 /// A group name as kept: trimmed, one line, short; empty means none.
 fn clean_group(g: Option<String>) -> Option<String> {
+    clean_line(g, 40)
+}
+
+/// A line of words as kept: trimmed, one line, at most `max` letters; empty means none.
+fn clean_line(g: Option<String>, max: usize) -> Option<String> {
     let g: String = g?.split_whitespace().collect::<Vec<_>>().join(" ");
-    let g: String = g.chars().take(40).collect();
+    let g: String = g.chars().take(max).collect();
     if g.is_empty() { None } else { Some(g) }
 }
 
@@ -134,7 +142,7 @@ impl Projects {
             return Err("That folder is already a project".into());
         }
         let name = name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| folder.to_string()));
-        let project = Project { id: uuid::Uuid::new_v4().to_string(), name, folder: folder.to_string(), github: None, account: account.filter(|a| !a.trim().is_empty()), group: clean_group(group), max_sessions: None };
+        let project = Project { id: uuid::Uuid::new_v4().to_string(), name, folder: folder.to_string(), github: None, account: account.filter(|a| !a.trim().is_empty()), group: clean_group(group), subtitle: None, max_sessions: None };
 
         // the hidden folder for Kona's notes and tickets, kept out of Git without touching any tracked file
         let hidden_folder = fs::create_dir_all(path.join(".kona")).is_ok();
@@ -170,6 +178,16 @@ impl Projects {
         let mut list = self.list.lock().unwrap();
         let p = list.iter_mut().find(|p| p.id == id).ok_or("That project does not exist any more")?;
         p.group = clean_group(group);
+        let out = p.clone();
+        self.save(&list)?;
+        Ok(out)
+    }
+
+    /// The second line under the name (an empty word means none).
+    pub fn set_subtitle(&self, id: &str, subtitle: Option<String>) -> Result<Project, String> {
+        let mut list = self.list.lock().unwrap();
+        let p = list.iter_mut().find(|p| p.id == id).ok_or("That project does not exist any more")?;
+        p.subtitle = clean_line(subtitle, 40);
         let out = p.clone();
         self.save(&list)?;
         Ok(out)

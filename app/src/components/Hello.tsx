@@ -44,7 +44,7 @@ export function Hello({ projects, accounts, version, note = null, waiting = {}, 
   const names = useMemo(() => groupNames(projects), [projects]);
   const headed = all.some((g) => !g.none); // with no group at all there is nothing to head
   // the search looks at the name first, and at the group, the folder and the account too (Kona's smart search: every word must match, typos forgiven)
-  const entries = useMemo(() => prepare(projects.map((p) => ({ value: p.id, label: p.name, hint: [p.group, p.folder, accounts.find((a) => a.id === p.account)?.label].filter(Boolean).join(" ") }))), [projects, accounts]);
+  const entries = useMemo(() => prepare(projects.map((p) => ({ value: p.id, label: p.name, hint: [p.subtitle, p.group, p.folder, accounts.find((a) => a.id === p.account)?.label].filter(Boolean).join(" ") }))), [projects, accounts]);
   const searching = query.trim() !== "";
   const found = useMemo(() => new Set(rank(query, entries).map((h) => h.opt.value)), [query, entries]);
   const total = useMemo(() => new Map(all.map((g) => [g.none ? "-" : g.name.toLowerCase(), g.projects.length])), [all]);
@@ -91,6 +91,7 @@ export function Hello({ projects, accounts, version, note = null, waiting = {}, 
       <div key={p.id} className="px-card flex flex-1 flex-col gap-4 p-3">
         <div className="flex flex-col gap-1">
           <h3 className="m-0 truncate text-[19px] leading-7 font-bold">{p.name}</h3>
+          {p.subtitle && <span className="font-pixel truncate text-[15px] leading-5 text-text-tertiary">{p.subtitle}</span>}
           <span className="truncate font-mono text-[13px] leading-5 text-text-tertiary" title={p.folder}>{p.folder}</span>
           {p.missing && <span role="status" className="mt-1 flex items-center gap-2 text-[14px] leading-5 font-bold text-state-left"><Glyph state="left" size={16} />Folder not found</span>}
           {(waiting[p.id] ?? 0) > 0 && <span role="status" className="mt-1 flex items-center gap-2 text-[14px] leading-5 font-bold text-state-waiting"><Glyph state="waiting" size={16} />{waiting[p.id]} waiting on you</span>}

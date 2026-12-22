@@ -3,7 +3,7 @@ import type { Scan as JourneyScan } from "./brain/journeymarks.ts";
 import { invoke } from "@tauri-apps/api/core";
 import type { Branch } from "./skilltree.ts";
 
-export type Project = { id: string; name: string; folder: string; account?: string | null; group?: string | null; max_sessions?: number | null; /** the folder is gone (deleted, renamed, or on a drive that is not plugged in) */ missing?: boolean };
+export type Project = { id: string; name: string; folder: string; account?: string | null; group?: string | null; /** a second line under the name: "IT Solution" */ subtitle?: string | null; max_sessions?: number | null; /** the folder is gone (deleted, renamed, or on a drive that is not plugged in) */ missing?: boolean };
 export type AddResult = { project: Project; hidden_folder: boolean; git_ignored: boolean };
 export type Role = { id: string; /** the person's own name: Kiki */ person: string; /** the job: Product */ name: string; group: string; model: string; mode: string; brief: string; persona?: string; voice: VoiceSettings; needs: string[]; own_copy?: boolean; /** how hard it thinks: low, medium, high, xhigh, max; empty is Claude Code's own choice */ effort?: string };
 /** "Kiki, Product": the person and the job (decision 62). */
@@ -72,7 +72,8 @@ export type FileView =
   | { kind: "toolarge"; size: number };
 
 export const listProjects = () => invoke<Project[]>("list_projects");
-export const addProject = (folder: string, name?: string, account?: string, group?: string) => invoke<AddResult>("add_project", { folder, name: name ?? null, account: account ?? null, group: group ?? null });
+export const addProject = (folder: string, name?: string, account?: string, group?: string, subtitle?: string) => invoke<AddResult>("add_project", { folder, name: name ?? null, account: account ?? null, group: group ?? null, subtitle: subtitle ?? null });
+export const setProjectSubtitle = (id: string, subtitle: string | null) => invoke<Project>("set_project_subtitle", { id, subtitle });
 export const setProjectGroup = (id: string, group: string | null) => invoke<Project>("set_project_group", { id, group });
 export const setProjectSessions = (id: string, maxSessions: number | null) => invoke<Project>("set_project_sessions", { id, maxSessions });
 export const renameProject = (id: string, name: string) => invoke<Project>("rename_project", { id, name });

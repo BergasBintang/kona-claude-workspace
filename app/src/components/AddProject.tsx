@@ -13,6 +13,7 @@ export function AddProject({ first, accounts, groups, onDone, onCancel, onOpenAc
   const [folder, setFolder] = useState("");
   const [name, setName] = useState("");
   const [group, setGroup] = useState("");
+  const [subtitle, setSubtitle] = useState("");
   const [account, setAccount] = useState("");
   const [status, setStatus] = useState<Record<string, AccountStatus>>({}); // an account with no entry has not answered yet
   const folderLabel = useId();
@@ -32,7 +33,7 @@ export function AddProject({ first, accounts, groups, onDone, onCancel, onOpenAc
   };
   const add = async () => {
     setBusy(true); setError(null);
-    try { onDone(await addProject(folder, name.trim() || undefined, account, group.trim() || undefined)); }
+    try { onDone(await addProject(folder, name.trim() || undefined, account, group.trim() || undefined, subtitle.trim() || undefined)); }
     catch (e) { setError(String(e)); }
     finally { setBusy(false); }
   };
@@ -51,6 +52,10 @@ export function AddProject({ first, accounts, groups, onDone, onCancel, onOpenAc
         <label className="flex flex-col gap-2">
           <span className="text-[13px] leading-5 font-bold text-text-secondary">Name</span>
           <input value={name} onChange={(e) => setName(e.target.value)} placeholder="shop-api" className="h-12 w-full px-2 text-[15px] text-text placeholder:text-text-tertiary" />
+        </label>
+        <label className="flex flex-col gap-2">
+          <span className="text-[13px] leading-5 font-bold text-text-secondary">Subheading (optional)</span>
+          <input value={subtitle} maxLength={40} onChange={(e) => setSubtitle(e.target.value)} placeholder="IT Solution" className="h-12 w-full px-2 text-[15px] text-text placeholder:text-text-tertiary" />
         </label>
         <div className="flex flex-col gap-2">
           <label className="flex flex-col gap-2">

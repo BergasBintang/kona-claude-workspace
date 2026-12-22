@@ -2,6 +2,16 @@
 
 Newest first. How versions are named: `docs/VERSIONING.md`.
 
+## 0.67.0, 2026-12-22
+
+A project can have a subheading, a second line under its name, like "IT Solution" under "Fabrica".
+
+- **Where you set it.** Settings, Name and group has a new Subheading box (it saves when you click away or press Enter), and the Add a project page has a Subheading (optional) box. Empty means no second line, and the card keeps its height.
+- **Where it shows.** Under the name on the project's card on the welcome page, in the top bar inside the project, and in the header card of Settings. It is in the pixel font, smaller and softer than the name. The welcome page search finds a project by its subheading too.
+- **Kept like a group name:** one line, at most 40 letters, stored with the project's other settings. Projects saved before this one read back with none.
+- **Proof.** 478 JS tests and the project tests of the Rust side passed, and the type check and the Rust build are clean. No new test was written for the subheading.
+- **Not checked.** None of the three screens was opened in a real window, so the taller card in a row of cards, a long subheading, and a narrow window were not looked at. Saving a subheading was not tried by hand.
+
 ## 0.66.0, 2026-12-21
 
 Every chain on the Flow page has a name of its own that stays put, you can rename it with a click, and a worker can rename it too. The chain's note follows the name.

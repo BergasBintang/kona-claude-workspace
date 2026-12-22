@@ -24,7 +24,7 @@ export function TopBar({ project, onHome, sheetOpen, place, onPlace, onAttention
       </button>
 
       {!project && place !== "office" && <Button variant="quiet" small onClick={() => onPlace("office")}>← Back</Button>}
-      {project && <span className="max-w-[220px] truncate text-[18px] leading-6 font-bold max-[1100px]:max-w-[110px]" title={project.folder}>{project.name}</span>}
+      {project && <span className="flex max-w-[220px] flex-col max-[1100px]:max-w-[110px]" title={project.folder}><span className="truncate text-[18px] leading-6 font-bold">{project.name}</span>{project.subtitle && <span className="font-pixel truncate text-[13px] leading-4 text-text-tertiary">{project.subtitle}</span>}</span>}
 
       <div className="flex min-w-[min(100%,26rem)] flex-1 items-center">{tray}</div>
 

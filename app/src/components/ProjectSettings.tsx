@@ -2,7 +2,7 @@
 // The settings of Kona itself (accounts, size, updates, backups) are on the welcome page. A field saves by itself and says Saved.
 import { useEffect, useMemo, useState } from "react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { accountStatusCached, getSettings, moveProject, pickFolder, planMove, relocateProject, renameProject, setProjectAccount, setProjectGroup, setProjectSessions, type Account, type AccountStatus, type MovePlan, type MoveReport, type Project } from "../lib/api";
+import { accountStatusCached, getSettings, moveProject, pickFolder, planMove, relocateProject, renameProject, setProjectAccount, setProjectGroup, setProjectSessions, setProjectSubtitle, type Account, type AccountStatus, type MovePlan, type MoveReport, type Project } from "../lib/api";
 import { Button, Glyph } from "./ui";
 import { RemoveProjectDialog } from "./RemoveProjectDialog";
 import { MovedDialog } from "./MovedDialog";
@@ -22,6 +22,7 @@ export function ProjectSettings({ project, accounts, groups, runningHere, onProj
   const [fallback, setFallback] = useState(2); // the default number of sessions (Settings on the welcome page)
   const [name, setName] = useState(project.name);
   const [group, setGroup] = useState(project.group ?? "");
+  const [subtitle, setSubtitle] = useState(project.subtitle ?? "");
   const [error, setError] = useState<string | null>(null);
   useErrorToast(error);
   const [drop, setDrop] = useState(false);
@@ -30,7 +31,7 @@ export function ProjectSettings({ project, accounts, groups, runningHere, onProj
   const [moving, setMoving] = useState(false); // a move or a Find it again is running: the dialog shows its steps
   const [moved, setMoved] = useState<MoveReport | null>(null); // what was done, shown after a move
 
-  useEffect(() => { setName(project.name); setGroup(project.group ?? ""); }, [project.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setName(project.name); setGroup(project.group ?? ""); setSubtitle(project.subtitle ?? ""); }, [project.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { getSettings().then((s) => setFallback(s.max_sessions)).catch(() => {}); }, []);
   useEffect(() => {
     accounts.forEach((a) => { accountStatusCached(a.id).then((r) => setStatus((s) => ({ ...s, [a.id]: r }))).catch(() => setStatus((s) => ({ ...s, [a.id]: { logged_in: false } }))); });
@@ -85,6 +86,7 @@ export function ProjectSettings({ project, accounts, groups, runningHere, onProj
         <section className="px-card flex flex-wrap items-center justify-between gap-x-8 gap-y-3 p-2" aria-label="Folder">
           <div className="flex min-w-0 flex-col gap-1">
             <span className="truncate text-[24px] leading-8 font-bold">{project.name}</span>
+            {project.subtitle && <span className="font-pixel truncate text-[17px] leading-6 text-text-tertiary">{project.subtitle}</span>}
             <span className="flex min-w-0 flex-wrap items-center gap-x-3 text-[14px] leading-5 text-text-secondary">
               {project.group && <span className="font-bold">{project.group}</span>}
               <span className="min-w-0 truncate font-mono text-[13px]" title={project.folder}>{project.folder}</span>
@@ -123,11 +125,17 @@ export function ProjectSettings({ project, accounts, groups, runningHere, onProj
         </section>
 
         <section className="flex flex-col gap-3" aria-label="Name and group">
-          <div className="flex items-center gap-2.5"><h2 className={h2}>Name and group</h2><Help title="Name and group"><p className="m-0">The name is what Kona shows. The folder keeps its own name.</p><p className="m-0">Groups file the projects on the welcome page, A to Z.</p></Help></div>
+          <div className="flex items-center gap-2.5"><h2 className={h2}>Name and group</h2><Help title="Name and group"><p className="m-0">The name is what Kona shows. The folder keeps its own name.</p><p className="m-0">The subheading is a second line under the name, like “IT Solution”. Leave it empty for none.</p><p className="m-0">Groups file the projects on the welcome page, A to Z.</p></Help></div>
           <label className="flex flex-col gap-2 max-w-[420px]">
             <span className="text-[13px] leading-5 font-bold text-text-secondary">Name</span>
             <input data-autosaves value={name} onChange={(e) => setName(e.target.value)} className={field}
               onBlur={() => { if (name.trim() && name.trim() !== project.name) void save("The name.", () => renameProject(project.id, name)); else setName(project.name); }}
+              onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
+          </label>
+          <label className="flex flex-col gap-2 max-w-[420px]">
+            <span className="text-[13px] leading-5 font-bold text-text-secondary">Subheading</span>
+            <input data-autosaves value={subtitle} maxLength={40} onChange={(e) => setSubtitle(e.target.value)} placeholder="None" className={field}
+              onBlur={() => { if (subtitle.trim() !== (project.subtitle ?? "")) void save("The subheading.", () => setProjectSubtitle(project.id, subtitle.trim() || null)); }}
               onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
           </label>
           <div className="flex max-w-[420px] flex-col gap-2">
