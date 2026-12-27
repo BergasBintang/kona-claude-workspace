@@ -33,3 +33,7 @@ jobs:
       - name: Core tests
         run: cargo test --lib --locked
         working-directory: app/src-tauri
+        # GitHub's own temp folder is written in Windows' short form (RUNNER~1), which Git spells out in full; the worktree and move tests then take one folder for two
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
