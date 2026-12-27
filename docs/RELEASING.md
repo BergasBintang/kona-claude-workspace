@@ -21,7 +21,9 @@ Settings, Updates also has **Check now**.
 ## Publishing a version
 
 0. Before the commit, keep the notes true (they went stale for a week once, see section 19 of the maintainer's private lessons): add a row to the progress table and update "Where things stand now" and section 14 of the maintainer's private plan, and set the `next` line of every ticket of the version to its real state.
-1. Make the change, bump the version in the usual way (`docs/VERSIONING.md`: `VERSION`, `app/package.json`, `Cargo.toml`, `tauri.conf.json`, `CHANGELOG.md`), commit and push, and tag `vX.Y.Z`.
+**The README is updated in every release. This is not optional.** Before the commit, set the version badge at the top of `README.md` to the new number, and read the "What it does" table against this version's `CHANGELOG.md` entry: add what is new, and change or remove what no longer works that way. `npm run release` refuses to build while the badge shows another number. It cannot check the text, so read it yourself.
+
+1. Make the change, bump the version in the usual way (`docs/VERSIONING.md`: `VERSION`, `app/package.json`, `Cargo.toml`, `tauri.conf.json`, `CHANGELOG.md`, and `README.md` as above), commit and push, and tag `vX.Y.Z`.
 2. `cd app` then `npm run release`. It builds the installer and signs it. It writes three files into `app/src-tauri/target/release/bundle/nsis/`:
    `Kona_X.Y.Z_x64-setup.exe`, `Kona_X.Y.Z_x64-setup.exe.sig` and `latest.json`. The first lines of the version's `CHANGELOG.md` entry become the notes on the update card.
 3. Push the commit and the tag: `git push origin main vX.Y.Z`.

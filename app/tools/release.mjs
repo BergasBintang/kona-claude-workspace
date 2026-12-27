@@ -16,6 +16,11 @@ const APP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ROOT = path.resolve(APP, '..');
 const REPO = 'BergasBintang/kona-claude-workspace';
 const version = JSON.parse(fs.readFileSync(path.join(APP, 'package.json'), 'utf8')).version;
+// the README must be brought up to date with every release (docs/RELEASING.md): its version badge is the part a script can check
+if (!fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8').includes(`badge/version-${version}-`)) {
+  console.error(`README.md does not show version ${version}. Update its badge and check its text (docs/RELEASING.md), then run this again.`);
+  process.exit(1);
+}
 const keyPath = process.env.KONA_SIGNING_KEY ?? path.join(os.homedir(), '.kona-signing', 'kona-updater.key');
 if (!fs.existsSync(keyPath)) {
   console.error(`The signing key was not found at ${keyPath}. Without it an update cannot be signed. See docs/RELEASING.md.`);

@@ -7,7 +7,7 @@
 **A desktop workspace for [Claude Code](https://claude.com/claude-code).**<br>
 Give each Claude session a job and a name, watch them work in a small pixel-art office, and keep tickets, notes and costs in one window.
 
-[![Version](https://img.shields.io/badge/version-0.64.0-1f6f5e)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.68.0-1f6f5e)](CHANGELOG.md)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-4a4036)](#install)
 [![Built with](https://img.shields.io/badge/built%20with-Tauri%202%20%C2%B7%20Rust%20%C2%B7%20React-c9a14a)](app/)
 [![License](https://img.shields.io/badge/license-MIT-1f6f5e)](LICENSE)
@@ -22,7 +22,7 @@ Give each Claude session a job and a name, watch them work in a small pixel-art 
 
 ## Why Kona
 
-Claude Code is very good, and a terminal is a plain place to run six of them. Kona gives that work a shape:
+Claude Code is very good, and a terminal is a plain place to run several of them. Kona gives that work a shape:
 
 - **Every role is a person.** Kiki the Product, Nokka the Design, Jiro the Frontend, Kit the Backend, Sen the QA, Bejo the Security and five more. Each has a model, a permission mode, a short job description, a voice and skills of its own, and does one thing at a time in a project.
 - **The work lives in plain files.** Tickets, notes and journeys are Markdown files in your project (`.kona/`), so they are yours, they are searchable, and Claude can read and update them through a small tool server Kona starts for it.
@@ -35,13 +35,13 @@ Kona is a personal project, made by one person on one Windows PC, and shared in 
 | | |
 |---|---|
 | **The office** | An isometric pixel-art office with a cat at a desk for each person. A bubble over its head says *Working*, *Questioning* (waiting for you) or *Finish*. Click a cat to talk to them; click furniture to open a screen. A map maker lets you rebuild the office. |
-| **Chat** | Talk to one person at a time. See each step, approve or refuse each command or file change, answer Claude's multiple-choice questions on a card, paste pictures, stop or queue a message, and resume an earlier conversation from History. |
+| **Chat** | Talk to one person at a time. A project runs up to 3 sessions at once, and Kona never more than 6 in all. See each step, approve or refuse each command or file change, answer Claude's multiple-choice questions on a card, paste pictures, stop or queue a message, and resume an earlier conversation from History. |
 | **Board** | Tickets as plain files, five columns, and a **Flow** page: one row per worker, work flowing left to right, arrows for who hands work to whom, and a handoff note that the next worker is given. A ticket waits for the tickets before it. |
 | **Brain** | A graph of linked notes: yours, Claude's memory for the project and starter notes about working with agents. Search, ask it a question (it says plainly whether the answer is found, partly there, or not there), and let a session write its own note when it ends. |
 | **Journey** | One note holds the map of what a person does in your product. Kona draws it as a diagram and a table, checks it, and flags steps whose tickets are done but whose map was not updated. |
 | **Notes that draw** | Flowcharts, sequence, state, class and ER diagrams, mind maps, Gantt and pie charts, plus a `chart` block with 18 kinds, drawn by Kona itself with no chart library. |
 | **Mockups** | Look at HTML mockups on phone, tablet and laptop frames, or run the project's real program inside the sheet. Pick a part of the page and send it to a ticket. |
-| **Meeting room** | Workflows of several workers that run by themselves, in order, with each step as a ticket. |
+| **Meeting room** | Ask a question and Kupa, the secretary, proposes who to call (up to 5). They talk it through in rounds and only look and report, nobody changes a file. The result is "nothing to do" or a chain of tickets, made only when you press the button. |
 | **Worktrees** | A ticket's session can work in its own copy of the repo on its own branch. One page shows every copy (ahead, behind, files changed, a conflict preview) and merges or removes one after you confirm. |
 | **Costs** | What sessions cost, by project, person, ticket, account, model, day or session, plus the 5-hour and weekly plan bars. An estimate at list price, not a bill. |
 | **Accounts** | Two or more Claude logins, each in a folder of its own that only Kona uses. A project uses exactly one. |
